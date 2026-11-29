@@ -40,7 +40,7 @@
     .set-num { font-weight: 700; color: #9ca3af; text-align: center; font-size: 14px; }
     .check-btn { margin-top: 0; padding: 9px 0; background: #374151; font-size: 16px; }
     .set-row.completed .check-btn { background: #059669; }
-    .log-item { border-bottom: 1px solid #374151; padding: 10px 0; font-size: 14px; }
+    .log-item { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #374151; padding: 10px 0; font-size: 14px; gap: 8px; }
     .log-item:last-child { border-bottom: none; }
     .error-box { background: #7f1d1d; color: #fecaca; padding: 12px; border-radius: 8px; font-size: 13px; margin-bottom: 12px; word-break: break-word; }
     .temp-tag { font-size: 11px; background: #92400e; color: #fde68a; padding: 2px 7px; border-radius: 6px; margin-left: 6px; vertical-align: middle; }
@@ -67,7 +67,7 @@
   <div id="app-section" class="hidden">
 
     <div class="status-bar">
-      <span>Workout Mode <strong style="color:#6ee7b7;">v5</strong></span>
+      <span>Workout Mode <strong style="color:#6ee7b7;">v6</strong></span>
       <button id="wakelock-btn" class="badge off">Screen Awake: OFF</button>
     </div>
 
@@ -163,10 +163,17 @@
       </div>
     </div>
 
-    <!-- VIEW 3: Recent History -->
+    <!-- VIEW 3: Set Management & CSV Backup -->
     <div id="view-history" class="hidden">
       <div class="card">
-        <h3>Recent Sets</h3>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+          <div>
+            <h3 style="margin:0;">Workout History</h3>
+            <span id="history-count" style="font-size:12px; color:#9ca3af;">0 sets loaded</span>
+          </div>
+          <button id="export-csv-btn" class="success small" style="padding:9px 12px;">Export CSV</button>
+        </div>
+        <input type="text" id="history-filter" placeholder="Filter by exercise name..." style="margin-top:4px; margin-bottom:8px;" />
         <div id="history-list">Loading...</div>
       </div>
     </div>
@@ -193,7 +200,7 @@
 
     const statusBadge = $("script-status");
     if (statusBadge) {
-      statusBadge.textContent = "v5 Ready";
+      statusBadge.textContent = "v6 Ready";
       statusBadge.style.color = "#34d399";
     }
 
@@ -368,7 +375,8 @@
     }
     Object.keys(tabs).forEach((key) => tabs[key].addEventListener("click", () => switchTab(key)));
 
-    // --- INLINE PREVIOUS PERFORMANCE CACHE ---
+    // --- SHARED SETS STORE & INLINE HISTORY ---
+    let allLoadedSets = [];
     let previousSetsByExercise = {};
 
     function normalizeName(name) {
@@ -566,7 +574,7 @@
       });
     }
 
-    // --- ACTIVE WORKOUT SESSION (TEMPORARY ALTERATIONS) ---
+    // --- ACTIVE WORKOUT SESSION (TEMPORARY ALTERATIONS + SET UNDO) ---
     const routineManager = $("routine-manager");
     const activeWorkoutDiv = $("active-workout");
     const activeContainer = $("active-exercises-container");
@@ -593,9 +601,29 @@
       const wIn = row.querySelector(".w-in");
       const rIn = row.querySelector(".r-in");
       const checkBtn = row.querySelector(".check-btn");
+      let savedDocId = null;
 
       checkBtn.onclick = async () => {
-        if (row.classList.contains("completed")) return;
+        // Allow undoing a checked-off set during the workout
+        if (row.classList.contains("completed")) {
+          if (!savedDocId) return;
+          if (!confirm("Undo this set and remove it from your log?")) return;
+          checkBtn.disabled = true;
+          try {
+            await deleteDoc(doc(db, "workout_sets", savedDocId));
+            savedDocId = null;
+            row.classList.remove("completed");
+            wIn.disabled = false;
+            rIn.disabled = false;
+            checkBtn.textContent = "✓";
+          } catch (err) {
+            alert("Could not undo set: " + err.message);
+          } finally {
+            checkBtn.disabled = false;
+          }
+          return;
+        }
+
         const currentExName = getExerciseName();
         const currentPrevList = previousSetsByExercise[normalizeName(currentExName)] || [];
         const fallbackPrev = currentPrevList[setIndex - 1];
@@ -609,17 +637,27 @@
         row.classList.add("completed");
         wIn.disabled = true;
         rIn.disabled = true;
-        checkBtn.disabled = true;
+        checkBtn.textContent = "↺";
+        checkBtn.title = "Undo set";
 
         startTimer(defaultRestSeconds);
 
-        await addDoc(collection(db, "workout_sets"), {
-          exercise: currentExName,
-          weight,
-          reps,
-          estimated1RM: Math.round(weight * (1 + reps / 30)),
-          createdAt: serverTimestamp()
-        });
+        try {
+          const docRef = await addDoc(collection(db, "workout_sets"), {
+            exercise: currentExName,
+            weight,
+            reps,
+            estimated1RM: Math.round(weight * (1 + reps / 30)),
+            createdAt: serverTimestamp()
+          });
+          savedDocId = docRef.id;
+        } catch (err) {
+          row.classList.remove("completed");
+          wIn.disabled = false;
+          rIn.disabled = false;
+          checkBtn.textContent = "✓";
+          alert("Error saving set: " + err.message);
+        }
       };
 
       return row;
@@ -753,7 +791,7 @@
         if (rows.length <= 1) return;
         const lastRow = rows[rows.length - 1];
         if (lastRow.classList.contains("completed")) {
-          return alert("Cannot remove a set that has already been logged.");
+          return alert("Tap the undo icon (↺) on that set first before removing the row.");
         }
         lastRow.remove();
         setCount -= 1;
@@ -866,10 +904,155 @@
       $("quick-reps").value = "";
     });
 
-    // --- AUTH & HISTORY ---
+    // --- SET MANAGEMENT (EDIT / DELETE) & CSV EXPORT ---
+    const historyList = $("history-list");
+    const historyFilter = $("history-filter");
+    const historyCount = $("history-count");
+
+    function formatSetDate(ts) {
+      if (!ts || !ts.toDate) return "Just now";
+      const d = ts.toDate();
+      return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+    }
+
+    function renderHistoryList() {
+      const term = normalizeName(historyFilter.value || "");
+      const filtered = term
+        ? allLoadedSets.filter((s) => normalizeName(s.exercise || "").includes(term))
+        : allLoadedSets;
+
+      historyCount.textContent = `${filtered.length} set${filtered.length === 1 ? "" : "s"}${term ? " matching filter" : " total"}`;
+      historyList.innerHTML = "";
+
+      if (filtered.length === 0) {
+        historyList.innerHTML = `<p style="color:#9ca3af; font-size:14px; margin:0;">No sets found.</p>`;
+        return;
+      }
+
+      filtered.slice(0, 75).forEach((s) => {
+        const row = document.createElement("div");
+        row.className = "log-item";
+
+        const info = document.createElement("div");
+        info.style.flex = "1";
+        info.style.minWidth = "0";
+        info.innerHTML = `
+          <div style="font-weight:600;">${s.exercise}: ${s.weight} lbs × ${s.reps} reps</div>
+          <div style="font-size:12px; color:#9ca3af; margin-top:2px;">${formatSetDate(s.createdAt)} • Est. 1RM: ${s.estimated1RM} lbs</div>
+        `;
+
+        const actions = document.createElement("div");
+        actions.style.display = "flex";
+        actions.style.gap = "6px";
+        actions.style.flexShrink = "0";
+
+        const editBtn = document.createElement("button");
+        editBtn.className = "secondary small";
+        editBtn.textContent = "Edit";
+        editBtn.onclick = async () => {
+          const newWeightStr = prompt(`Edit weight (lbs) for ${s.exercise}:`, String(s.weight));
+          if (newWeightStr === null) return;
+          const newRepsStr = prompt(`Edit reps for ${s.exercise}:`, String(s.reps));
+          if (newRepsStr === null) return;
+
+          const newWeight = Number(newWeightStr);
+          const newReps = Number(newRepsStr);
+          if (Number.isNaN(newWeight) || !newReps || newReps < 1) {
+            return alert("Enter a valid weight and at least 1 rep.");
+          }
+
+          try {
+            await updateDoc(doc(db, "workout_sets", s.id), {
+              weight: newWeight,
+              reps: newReps,
+              estimated1RM: Math.round(newWeight * (1 + newReps / 30))
+            });
+          } catch (err) {
+            alert("Error updating set: " + err.message);
+          }
+        };
+
+        const delBtn = document.createElement("button");
+        delBtn.className = "danger small";
+        delBtn.textContent = "✕";
+        delBtn.onclick = async () => {
+          if (confirm(`Delete ${s.exercise} (${s.weight} lbs × ${s.reps})?`)) {
+            try {
+              await deleteDoc(doc(db, "workout_sets", s.id));
+            } catch (err) {
+              alert("Error deleting set: " + err.message);
+            }
+          }
+        };
+
+        actions.append(editBtn, delBtn);
+        row.append(info, actions);
+        historyList.appendChild(row);
+      });
+    }
+
+    historyFilter.addEventListener("input", renderHistoryList);
+
+    $("export-csv-btn").addEventListener("click", async () => {
+      if (allLoadedSets.length === 0) {
+        return alert("No workout sets to export yet.");
+      }
+
+      const escapeCsv = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
+      const header = ["Date", "Time", "Exercise", "Weight_lbs", "Reps", "Estimated_1RM_lbs"];
+
+      const rows = allLoadedSets.map((s) => {
+        let dateStr = "";
+        let timeStr = "";
+        if (s.createdAt && s.createdAt.toDate) {
+          const d = s.createdAt.toDate();
+          dateStr = d.toISOString().split("T")[0];
+          timeStr = d.toTimeString().slice(0, 5);
+        }
+        return [
+          escapeCsv(dateStr),
+          escapeCsv(timeStr),
+          escapeCsv(s.exercise),
+          s.weight ?? 0,
+          s.reps ?? 0,
+          s.estimated1RM ?? 0
+        ].join(",");
+      });
+
+      // UTF-8 BOM ensures Excel and Apple Numbers parse characters cleanly
+      const csvContent = "\uFEFF" + [header.join(","), ...rows].join("\n");
+      const today = new Date().toISOString().split("T")[0];
+      const filename = `workout-history-${today}.csv`;
+
+      // Prefer native iOS Share Sheet ("Save to Files") when supported on iPhone PWAs
+      try {
+        const file = new File([csvContent], filename, { type: "text/csv;charset=utf-8;" });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            files: [file],
+            title: "Workout History Backup"
+          });
+          return;
+        }
+      } catch (err) {
+        if (err && err.name === "AbortError") return; // User closed the iOS Share Sheet
+      }
+
+      // Desktop & standard browser fallback
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    });
+
+    // --- AUTH & LIVE FIRESTORE STREAM ---
     const authSection = $("auth-section");
     const appSection = $("app-section");
-    const historyList = $("history-list");
 
     onAuthStateChanged(auth, (user) => {
       if (user) {
@@ -909,23 +1092,15 @@
     });
 
     function loadSetsAndInlineHistory() {
-      const q = query(collection(db, "workout_sets"), orderBy("createdAt", "desc"), limit(300));
+      const q = query(collection(db, "workout_sets"), orderBy("createdAt", "desc"), limit(1000));
       onSnapshot(q, (snapshot) => {
-        const allSets = [];
-        historyList.innerHTML = "";
-        let count = 0;
+        const sets = [];
         snapshot.forEach((docSnap) => {
-          const d = docSnap.data();
-          allSets.push(d);
-          if (count < 30) {
-            const div = document.createElement("div");
-            div.className = "log-item";
-            div.textContent = `${d.exercise}: ${d.weight} lbs × ${d.reps} reps (Est. 1RM: ${d.estimated1RM} lbs)`;
-            historyList.appendChild(div);
-          }
-          count += 1;
+          sets.push({ id: docSnap.id, ...docSnap.data() });
         });
-        buildPreviousLookup(allSets);
+        allLoadedSets = sets;
+        buildPreviousLookup(allLoadedSets);
+        renderHistoryList();
       }, (err) => {
         const box = $("global-error");
         box.textContent = "History Load Error: " + err.message;
