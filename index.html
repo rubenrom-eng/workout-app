@@ -53,6 +53,13 @@
     .import-box { background: #111827; padding: 12px; border-radius: 8px; margin-bottom: 12px; border: 1px dashed #4b5563; }
     .error-box { background: #7f1d1d; color: #fecaca; padding: 12px; border-radius: 8px; font-size: 13px; margin-bottom: 12px; word-break: break-word; }
     .temp-tag { font-size: 11px; background: #92400e; color: #fde68a; padding: 2px 7px; border-radius: 6px; margin-left: 6px; vertical-align: middle; }
+    .picker-wrap { position: relative; flex: 2; }
+    .picker-dropdown { background: #111827; border: 1px solid #4b5563; border-radius: 8px; max-height: 210px; overflow-y: auto; margin-top: 6px; }
+    .picker-option { padding: 10px 12px; border-bottom: 1px solid #1f2937; font-size: 14px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .picker-option:last-child { border-bottom: none; }
+    .picker-option:active, .picker-option:hover { background: #374151; }
+    .picker-meta { font-size: 11px; color: #6ee7b7; flex-shrink: 0; }
+    .swap-panel { background: #111827; padding: 10px; border-radius: 8px; margin-bottom: 10px; border: 1px solid #4b5563; }
     .hidden { display: none; }
   </style>
 </head>
@@ -76,7 +83,7 @@
   <div id="app-section" class="hidden">
 
     <div class="status-bar">
-      <span>Workout Mode <strong style="color:#6ee7b7;">v9</strong></span>
+      <span>Workout Mode <strong style="color:#6ee7b7;">v10</strong></span>
       <button id="wakelock-btn" class="badge off">Screen Awake: OFF</button>
     </div>
 
@@ -123,11 +130,16 @@
           </div>
           <input type="text" id="new-routine-name" placeholder="Routine Name (e.g., Push Day A)" />
           <div id="builder-exercises" style="margin-top:8px;"></div>
-          <div class="row" style="margin-top:12px;">
-            <input type="text" id="builder-ex-name" placeholder="Exercise name" style="margin-top:0; flex:2;" />
-            <input type="number" id="builder-ex-sets" placeholder="Sets" value="3" inputmode="numeric" style="margin-top:0; flex:1;" />
-            <button id="add-builder-ex-btn" class="secondary small" style="padding:11px 14px;">+ Add</button>
+
+          <div class="row" style="margin-top:12px; align-items:flex-start;">
+            <div class="picker-wrap">
+              <input type="text" id="builder-ex-name" placeholder="Search or type exercise..." autocomplete="off" style="margin-top:0;" />
+            </div>
+            <input type="number" id="builder-ex-sets" placeholder="Sets" value="3" inputmode="numeric" style="margin-top:0; width:72px; flex-shrink:0;" />
+            <button id="add-builder-ex-btn" class="secondary small" style="padding:11px 14px; flex-shrink:0;">+ Add</button>
           </div>
+          <div id="builder-picker-list" class="picker-dropdown hidden"></div>
+
           <button id="save-routine-btn" class="success" style="margin-top:12px;">Save Routine</button>
         </div>
       </div>
@@ -149,11 +161,14 @@
 
         <div class="card">
           <h4 style="margin:0 0 8px 0; font-size:15px;">Add Exercise (Today Only)</h4>
-          <div class="row" style="margin-top:0;">
-            <input type="text" id="temp-ex-name" placeholder="Substitute or extra exercise" style="margin-top:0; flex:2;" />
-            <input type="number" id="temp-ex-sets" placeholder="Sets" value="3" inputmode="numeric" style="margin-top:0; flex:1;" />
-            <button id="add-temp-ex-btn" class="warning small" style="padding:11px 14px;">+ Add</button>
+          <div class="row" style="margin-top:0; align-items:flex-start;">
+            <div class="picker-wrap">
+              <input type="text" id="temp-ex-name" placeholder="Search or type exercise..." autocomplete="off" style="margin-top:0;" />
+            </div>
+            <input type="number" id="temp-ex-sets" placeholder="Sets" value="3" inputmode="numeric" style="margin-top:0; width:72px; flex-shrink:0;" />
+            <button id="add-temp-ex-btn" class="warning small" style="padding:11px 14px; flex-shrink:0;">+ Add</button>
           </div>
+          <div id="temp-picker-list" class="picker-dropdown hidden"></div>
         </div>
       </div>
     </div>
@@ -251,7 +266,7 @@
 
     const statusBadge = $("script-status");
     if (statusBadge) {
-      statusBadge.textContent = "v9 Ready";
+      statusBadge.textContent = "v10 Ready";
       statusBadge.style.color = "#34d399";
     }
 
@@ -267,6 +282,76 @@
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);
     const db = getFirestore(app);
+
+    // --- BUILT-IN STRONG EXERCISE LIBRARY (Includes all 25 exact names from your CSV) ---
+    const BUILT_IN_STRONG_EXERCISES = [
+      "Arnold Press (Dumbbell)",
+      "Bench Press (Barbell)",
+      "Bench Press (Dumbbell)",
+      "Bicep Curl (Barbell)",
+      "Bicep Curl (Cable)",
+      "Bicep Curl (Dumbbell)",
+      "Bulgarian Split Squat",
+      "Cable Crossover",
+      "Calf Press on Leg Press",
+      "Chest Dip",
+      "Chest Dip (Assisted)",
+      "Chest Fly",
+      "Chest Fly (Dumbbell)",
+      "Chest Press (Machine)",
+      "Chin Up",
+      "Chin Up (Assisted)",
+      "Crunch",
+      "Crunch (Machine)",
+      "Deadlift (Barbell)",
+      "Face Pull (Cable)",
+      "Front Raise (Dumbbell)",
+      "Goblet Squat (Dumbbell)",
+      "Hammer Curl (Dumbbell)",
+      "Hanging Leg Raise",
+      "Hip Abductor (Machine)",
+      "Hip Adductor (Machine)",
+      "Incline Bench Press (Barbell)",
+      "Incline Bench Press (Dumbbell)",
+      "Incline Chest Press (Machine)",
+      "Lat Pull Down (Hadley Free-Weight)",
+      "Lat Pulldown (Cable)",
+      "Lat Pulldown (Machine)",
+      "Lateral Raise (Cable)",
+      "Lateral Raise (Dumbbell)",
+      "Lateral Raise (Machine)",
+      "Leg Curl (Lying)",
+      "Leg Extension (Machine)",
+      "Leg Press",
+      "Lunge (Dumbbell)",
+      "Overhead Press (Barbell)",
+      "Overhead Press (Dumbbell)",
+      "Pec Deck (Machine)",
+      "Preacher Curl (Machine)",
+      "Pull Up",
+      "Pull Up (Assisted)",
+      "Rear Delt Reverse Fly (Machine)",
+      "Romanian Deadlift (Barbell)",
+      "Romanian Deadlift (Dumbbell)",
+      "Seated Calf Raise (Machine)",
+      "Seated Leg Curl (Machine)",
+      "Seated Leg Press (Machine)",
+      "Seated Row (Cable)",
+      "Seated Row (Hadley Free-Weight)",
+      "Seated Row (Machine)",
+      "Shoulder Press (Dumbbell)",
+      "Shoulder Press (Machine)",
+      "Shrug (Dumbbell)",
+      "Sit Up",
+      "Skullcrusher (Barbell)",
+      "Squat (Barbell)",
+      "T Bar Row",
+      "Tricep Dumbbell Overhead Extension",
+      "Tricep Extension Y-Bar",
+      "Triceps Dip",
+      "Triceps Extension (Cable)",
+      "Triceps Pushdown (Cable - Straight Bar)"
+    ];
 
     // --- SCREEN WAKE LOCK ---
     let wakeLock = null;
@@ -429,12 +514,146 @@
     }
     Object.keys(tabs).forEach((key) => tabs[key].addEventListener("click", () => switchTab(key)));
 
-    // --- SHARED SETS STORE & INLINE HISTORY ---
+    // --- SHARED SETS STORE, INLINE HISTORY & DEDUPLICATED EXERCISE CATALOG ---
     let allLoadedSets = [];
+    let savedRoutinesCache = [];
+    let customExercisesCache = [];
     let previousSetsByExercise = {};
+    let exerciseCatalog = []; // Deduplicated list of { key, name, hasHistory }
 
     function normalizeName(name) {
-      return name.trim().toLowerCase();
+      return name.trim().replace(/\s+/g, " ").toLowerCase();
+    }
+
+    function rebuildExerciseCatalog() {
+      const map = new Map();
+
+      // 1. Add built-in Strong library first
+      BUILT_IN_STRONG_EXERCISES.forEach((raw) => {
+        const clean = raw.trim();
+        const key = normalizeName(clean);
+        if (key && !map.has(key)) {
+          map.set(key, { key, name: clean, hasHistory: false });
+        }
+      });
+
+      // 2. Add user's custom saved exercises
+      customExercisesCache.forEach((raw) => {
+        const clean = raw.trim();
+        const key = normalizeName(clean);
+        if (key && !map.has(key)) {
+          map.set(key, { key, name: clean, hasHistory: false });
+        }
+      });
+
+      // 3. Add exercises from saved routines
+      savedRoutinesCache.forEach((r) => {
+        (r.exercises || []).forEach((ex) => {
+          const clean = (ex.name || "").trim();
+          const key = normalizeName(clean);
+          if (key && !map.has(key)) {
+            map.set(key, { key, name: clean, hasHistory: false });
+          }
+        });
+      });
+
+      // 4. Add exercises from workout_sets history & mark hasHistory = true (without duplicating)
+      allLoadedSets.forEach((s) => {
+        const clean = (s.exercise || "").trim();
+        const key = normalizeName(clean);
+        if (!key) return;
+        if (map.has(key)) {
+          map.get(key).hasHistory = true;
+        } else {
+          map.set(key, { key, name: clean, hasHistory: true });
+        }
+      });
+
+      // Sort: exercises you've actually logged appear at the top alphabetically, followed by the rest of the catalog
+      exerciseCatalog = Array.from(map.values()).sort((a, b) => {
+        if (a.hasHistory !== b.hasHistory) return a.hasHistory ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+    }
+
+    async function ensureExerciseSavedToLibrary(rawName) {
+      const clean = rawName.trim();
+      const key = normalizeName(clean);
+      if (!key) return clean;
+
+      // Return canonical name if already in catalog (avoids duplicates)
+      const existing = exerciseCatalog.find((item) => item.key === key);
+      if (existing) return existing.name;
+
+      // Otherwise save new custom exercise to Firestore
+      try {
+        await addDoc(collection(db, "custom_exercises"), {
+          name: clean,
+          createdAt: serverTimestamp()
+        });
+      } catch (err) {
+        // Non-blocking: still allow using the exercise even if offline
+      }
+      return clean;
+    }
+
+    function attachExerciseAutocomplete(inputEl, dropdownEl, onSelectCallback) {
+      function renderDropdown() {
+        const queryRaw = inputEl.value.trim();
+        const queryKey = normalizeName(queryRaw);
+
+        const matches = queryKey
+          ? exerciseCatalog.filter((item) => item.key.includes(queryKey))
+          : exerciseCatalog;
+
+        dropdownEl.innerHTML = "";
+        const exactExists = queryKey && exerciseCatalog.some((item) => item.key === queryKey);
+
+        // Offer "+ Save new exercise" if user typed a name not yet in the library
+        if (queryRaw && !exactExists) {
+          const createOpt = document.createElement("div");
+          createOpt.className = "picker-option";
+          createOpt.style.background = "#1e3a8a";
+          createOpt.innerHTML = `<span>+ Save & use "<strong>${queryRaw}</strong>"</span><span class="picker-meta" style="color:#93c5fd;">New</span>`;
+          createOpt.onmousedown = async (e) => {
+            e.preventDefault();
+            const savedName = await ensureExerciseSavedToLibrary(queryRaw);
+            inputEl.value = savedName;
+            dropdownEl.classList.add("hidden");
+            if (onSelectCallback) onSelectCallback(savedName);
+          };
+          dropdownEl.appendChild(createOpt);
+        }
+
+        if (matches.length === 0 && !queryRaw) {
+          dropdownEl.classList.add("hidden");
+          return;
+        }
+
+        matches.slice(0, 30).forEach((item) => {
+          const opt = document.createElement("div");
+          opt.className = "picker-option";
+          opt.innerHTML = `
+            <span>${item.name}</span>
+            ${item.hasHistory ? '<span class="picker-meta">Logged</span>' : ""}
+          `;
+          opt.onmousedown = (e) => {
+            e.preventDefault();
+            inputEl.value = item.name;
+            dropdownEl.classList.add("hidden");
+            if (onSelectCallback) onSelectCallback(item.name);
+          };
+          dropdownEl.appendChild(opt);
+        });
+
+        dropdownEl.classList.toggle("hidden", dropdownEl.children.length === 0);
+      }
+
+      inputEl.addEventListener("focus", renderDropdown);
+      inputEl.addEventListener("input", renderDropdown);
+      inputEl.addEventListener("blur", () => {
+        setTimeout(() => dropdownEl.classList.add("hidden"), 160);
+      });
     }
 
     function buildPreviousLookup(allSets) {
@@ -651,6 +870,10 @@
     const cancelEditBtn = $("cancel-edit-btn");
     const saveRoutineBtn = $("save-routine-btn");
     const routineNameInput = $("new-routine-name");
+    const builderExInput = $("builder-ex-name");
+    const builderPickerList = $("builder-picker-list");
+
+    attachExerciseAutocomplete(builderExInput, builderPickerList);
 
     function renderBuilderExercises() {
       builderList.innerHTML = "";
@@ -728,15 +951,16 @@
 
     cancelEditBtn.addEventListener("click", resetRoutineEditor);
 
-    $("add-builder-ex-btn").addEventListener("click", () => {
-      const nameInput = $("builder-ex-name");
+    $("add-builder-ex-btn").addEventListener("click", async () => {
       const setsInput = $("builder-ex-sets");
-      const name = nameInput.value.trim();
+      const rawName = builderExInput.value.trim();
       const sets = Math.max(1, Number(setsInput.value) || 3);
-      if (!name) return alert("Enter an exercise name first.");
-      draftExercises.push({ name, sets });
-      nameInput.value = "";
+      if (!rawName) return alert("Enter or select an exercise name first.");
+      const canonicalName = await ensureExerciseSavedToLibrary(rawName);
+      draftExercises.push({ name: canonicalName, sets });
+      builderExInput.value = "";
       setsInput.value = "3";
+      builderPickerList.classList.add("hidden");
       renderBuilderExercises();
     });
 
@@ -772,12 +996,16 @@
       const q = query(collection(db, "routines"), orderBy("createdAt", "asc"));
       onSnapshot(q, (snapshot) => {
         routinesList.innerHTML = "";
+        const routines = [];
         if (snapshot.empty) {
           routinesList.innerHTML = `<p style="color:#9ca3af; font-size:14px; margin:0;">No routines saved yet. Create your first one below.</p>`;
+          savedRoutinesCache = [];
+          rebuildExerciseCatalog();
           return;
         }
         snapshot.forEach((docSnap) => {
           const r = docSnap.data();
+          routines.push(r);
           const summary = (r.exercises || []).map((e) => `${e.name} (${e.sets})`).join(" • ");
           const item = document.createElement("div");
           item.className = "routine-item";
@@ -802,6 +1030,8 @@
           };
           routinesList.appendChild(item);
         });
+        savedRoutinesCache = routines;
+        rebuildExerciseCatalog();
       }, (err) => {
         const box = $("global-error");
         box.textContent = "Routines Load Error: " + err.message;
@@ -809,10 +1039,27 @@
       });
     }
 
+    function loadCustomExercises() {
+      const q = query(collection(db, "custom_exercises"), orderBy("createdAt", "asc"));
+      onSnapshot(q, (snapshot) => {
+        const list = [];
+        snapshot.forEach((docSnap) => {
+          const d = docSnap.data();
+          if (d && d.name) list.push(d.name);
+        });
+        customExercisesCache = list;
+        rebuildExerciseCatalog();
+      });
+    }
+
     // --- ACTIVE WORKOUT SESSION ---
     const routineManager = $("routine-manager");
     const activeWorkoutDiv = $("active-workout");
     const activeContainer = $("active-exercises-container");
+    const tempExInput = $("temp-ex-name");
+    const tempPickerList = $("temp-picker-list");
+
+    attachExerciseAutocomplete(tempExInput, tempPickerList);
 
     let activeRoutineId = null;
     let activeRoutineName = "";
@@ -935,6 +1182,43 @@
       topBar.append(titleEl, cardBtns);
       card.appendChild(topBar);
 
+      // Inline Searchable Swap Panel (replaces plain browser prompt)
+      const swapPanel = document.createElement("div");
+      swapPanel.className = "swap-panel hidden";
+      swapPanel.innerHTML = `
+        <div style="font-size:12px; color:#fde68a; font-weight:600; margin-bottom:6px;">Swap "${currentName}" with:</div>
+        <div class="row" style="margin-top:0;">
+          <input type="text" class="swap-in" placeholder="Search or type replacement..." autocomplete="off" style="margin-top:0; flex:1;" />
+          <button class="success small swap-apply-btn" style="padding:10px 12px;">Apply</button>
+          <button class="secondary small swap-cancel-btn" style="padding:10px 10px;">✕</button>
+        </div>
+        <div class="picker-dropdown swap-dropdown hidden"></div>
+      `;
+      card.appendChild(swapPanel);
+
+      const swapInput = swapPanel.querySelector(".swap-in");
+      const swapDropdown = swapPanel.querySelector(".swap-dropdown");
+
+      async function applySwap(chosenRaw) {
+        const raw = (chosenRaw || swapInput.value).trim();
+        if (!raw || normalizeName(raw) === normalizeName(currentName)) {
+          swapPanel.classList.add("hidden");
+          return;
+        }
+        const canonical = await ensureExerciseSavedToLibrary(raw);
+        currentName = canonical;
+        card.dataset.exName = currentName;
+        sessionModified = true;
+        titleEl.innerHTML = `${currentName}<span class="temp-tag">Swapped</span>`;
+        swapPanel.classList.add("hidden");
+        refreshBannerAndPlaceholders();
+      }
+
+      attachExerciseAutocomplete(swapInput, swapDropdown, (pickedName) => applySwap(pickedName));
+
+      swapPanel.querySelector(".swap-apply-btn").onclick = () => applySwap();
+      swapPanel.querySelector(".swap-cancel-btn").onclick = () => swapPanel.classList.add("hidden");
+
       const banner = document.createElement("div");
       banner.className = "prev-banner";
       card.appendChild(banner);
@@ -983,13 +1267,11 @@
       refreshBannerAndPlaceholders();
 
       swapBtn.onclick = () => {
-        const replacement = prompt(`Swap "${currentName}" for which exercise today?`, currentName);
-        if (!replacement || !replacement.trim() || replacement.trim() === currentName) return;
-        currentName = replacement.trim();
-        card.dataset.exName = currentName;
-        sessionModified = true;
-        titleEl.innerHTML = `${currentName}<span class="temp-tag">Swapped</span>`;
-        refreshBannerAndPlaceholders();
+        swapPanel.classList.toggle("hidden");
+        if (!swapPanel.classList.contains("hidden")) {
+          swapInput.value = "";
+          swapInput.focus();
+        }
       };
 
       removeExBtn.onclick = () => {
@@ -1057,16 +1339,17 @@
       });
     }
 
-    $("add-temp-ex-btn").addEventListener("click", () => {
-      const nameInput = $("temp-ex-name");
+    $("add-temp-ex-btn").addEventListener("click", async () => {
       const setsInput = $("temp-ex-sets");
-      const name = nameInput.value.trim();
+      const rawName = tempExInput.value.trim();
       const sets = Math.max(1, Number(setsInput.value) || 3);
-      if (!name) return alert("Enter an exercise name to add.");
+      if (!rawName) return alert("Enter or select an exercise name to add.");
+      const canonicalName = await ensureExerciseSavedToLibrary(rawName);
       sessionModified = true;
-      renderActiveExerciseCard(name, sets, true);
-      nameInput.value = "";
+      renderActiveExerciseCard(canonicalName, sets, true);
+      tempExInput.value = "";
       setsInput.value = "3";
+      tempPickerList.classList.add("hidden");
     });
 
     $("cancel-workout-btn").addEventListener("click", () => {
@@ -1104,7 +1387,7 @@
       routineManager.classList.remove("hidden");
     });
 
-    // --- STRONG APP CSV IMPORTER (FIXED SET ORDER SIGNATURE) ---
+    // --- STRONG APP CSV IMPORTER ---
     const toggleImportBtn = $("toggle-import-btn");
     const importPanel = $("strong-import-panel");
     const strongCsvInput = $("strong-csv-input");
@@ -1204,7 +1487,6 @@
         const headerWeightIsKg = weightIdx !== -1 && headers[weightIdx].includes("(kg)");
         const stripSuffix = stripEquipmentCb.checked;
 
-        // Include setOrder (defaulting legacy v8 docs without setOrder to "1")
         const existingSignatures = new Set(
           allLoadedSets.map((s) => {
             const dStr = (s.createdAt && s.createdAt.toDate)
@@ -1462,8 +1744,10 @@
       if (user) {
         authSection.classList.add("hidden");
         appSection.classList.remove("hidden");
+        rebuildExerciseCatalog();
         loadSetsAndInlineHistory();
         loadRoutines();
+        loadCustomExercises();
         if (wakeLockDesired) enableWakeLock();
       } else {
         authSection.classList.remove("hidden");
@@ -1503,6 +1787,7 @@
           sets.push({ id: docSnap.id, ...docSnap.data() });
         });
         allLoadedSets = sets;
+        rebuildExerciseCatalog();
         buildPreviousLookup(allLoadedSets);
         populateExerciseSelector();
         renderHistoryList();
