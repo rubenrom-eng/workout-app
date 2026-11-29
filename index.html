@@ -76,7 +76,7 @@
   <div id="app-section" class="hidden">
 
     <div class="status-bar">
-      <span>Workout Mode <strong style="color:#6ee7b7;">v8</strong></span>
+      <span>Workout Mode <strong style="color:#6ee7b7;">v9</strong></span>
       <button id="wakelock-btn" class="badge off">Screen Awake: OFF</button>
     </div>
 
@@ -251,7 +251,7 @@
 
     const statusBadge = $("script-status");
     if (statusBadge) {
-      statusBadge.textContent = "v8 Ready";
+      statusBadge.textContent = "v9 Ready";
       statusBadge.style.color = "#34d399";
     }
 
@@ -455,7 +455,7 @@
             const t = item.createdAt && item.createdAt.toMillis ? item.createdAt.toMillis() : latestTime;
             return Math.abs(latestTime - t) < 6 * 60 * 60 * 1000;
           })
-          .reverse();
+          .sort((a, b) => (Number(a.setOrder) || 0) - (Number(b.setOrder) || 0));
         result[key] = sessionSets;
       }
       previousSetsByExercise = result;
@@ -879,6 +879,7 @@
         try {
           const docRef = await addDoc(collection(db, "workout_sets"), {
             exercise: currentExName,
+            setOrder: setIndex,
             weight,
             reps,
             estimated1RM: Math.round(weight * (1 + reps / 30)),
@@ -1103,7 +1104,7 @@
       routineManager.classList.remove("hidden");
     });
 
-    // --- STRONG APP CSV IMPORTER ---
+    // --- STRONG APP CSV IMPORTER (FIXED SET ORDER SIGNATURE) ---
     const toggleImportBtn = $("toggle-import-btn");
     const importPanel = $("strong-import-panel");
     const strongCsvInput = $("strong-csv-input");
@@ -1158,7 +1159,6 @@
 
     function parseStrongDate(rawDateStr) {
       if (!rawDateStr) return new Date();
-      // Strong formats dates like "2026-07-27 06:52:00"
       const isoFriendly = rawDateStr.replace(" ", "T");
       const parsed = new Date(isoFriendly);
       if (!Number.isNaN(parsed.getTime())) return parsed;
@@ -1176,7 +1176,6 @@
       try {
         const rawText = (await file.text()).replace(/^\uFEFF/, "");
         const firstLine = rawText.split(/\r?\n/)[0] || "";
-        // Detect Strong's comma or semicolon delimiter automatically
         const delimiter = (firstLine.split(";").length > firstLine.split(",").length) ? ";" : ",";
         const rows = parseCsvLines(rawText, delimiter);
 
@@ -1205,40 +1204,35 @@
         const headerWeightIsKg = weightIdx !== -1 && headers[weightIdx].includes("(kg)");
         const stripSuffix = stripEquipmentCb.checked;
 
-        // Build a lookup of existing sets to avoid duplicate imports
+        // Include setOrder (defaulting legacy v8 docs without setOrder to "1")
         const existingSignatures = new Set(
           allLoadedSets.map((s) => {
             const dStr = (s.createdAt && s.createdAt.toDate)
               ? s.createdAt.toDate().toISOString().slice(0, 16)
               : "";
-            return `${dStr}|${normalizeName(s.exercise || "")}|${s.weight}|${s.reps}`;
+            const ord = String(s.setOrder ?? "1").trim().toLowerCase();
+            return `${dStr}|${normalizeName(s.exercise || "")}|${ord}|${s.weight}|${s.reps}`;
           })
         );
 
         const toImport = [];
-        let skippedRestOrEmpty = 0;
         let skippedDuplicates = 0;
 
         for (let i = 1; i < rows.length; i++) {
           const r = rows[i];
-          const setOrder = setOrderIdx !== -1 ? (r[setOrderIdx] || "").toLowerCase() : "";
-          if (setOrder.includes("rest")) {
-            skippedRestOrEmpty++;
+          const rawSetOrder = setOrderIdx !== -1 ? (r[setOrderIdx] || "").trim() : String(i);
+          if (rawSetOrder.toLowerCase().includes("rest")) {
             continue;
           }
 
           let exName = (r[exIdx] || "").trim();
-          if (!exName) {
-            skippedRestOrEmpty++;
-            continue;
-          }
+          if (!exName) continue;
           if (stripSuffix) {
             exName = exName.replace(/\s*\([^)]*\)\s*$/, "").trim();
           }
 
           const reps = Number(r[repsIdx]);
           if (!reps || Number.isNaN(reps) || reps <= 0) {
-            skippedRestOrEmpty++;
             continue;
           }
 
@@ -1251,7 +1245,8 @@
           }
 
           const dateObj = dateIdx !== -1 ? parseStrongDate(r[dateIdx]) : new Date();
-          const sig = `${dateObj.toISOString().slice(0, 16)}|${normalizeName(exName)}|${weight}|${reps}`;
+          const setOrderKey = rawSetOrder.toLowerCase() || String(i);
+          const sig = `${dateObj.toISOString().slice(0, 16)}|${normalizeName(exName)}|${setOrderKey}|${weight}|${reps}`;
 
           if (existingSignatures.has(sig)) {
             skippedDuplicates++;
@@ -1259,8 +1254,10 @@
           }
           existingSignatures.add(sig);
 
+          const numericOrder = Number(rawSetOrder);
           toImport.push({
             exercise: exName,
+            setOrder: Number.isNaN(numericOrder) ? rawSetOrder : numericOrder,
             weight,
             reps,
             estimated1RM: Math.round(weight * (1 + reps / 30)),
@@ -1271,14 +1268,14 @@
 
         if (toImport.length === 0) {
           importStatus.style.color = "#fbbf24";
-          importStatus.textContent = `No new sets to import (${skippedDuplicates} duplicate sets skipped).`;
+          importStatus.textContent = `No new sets to import (${skippedDuplicates} already-imported sets skipped).`;
           strongCsvInput.value = "";
           return;
         }
 
         const proceed = confirm(
           `Found ${toImport.length} sets from Strong ready to import` +
-          (skippedDuplicates > 0 ? ` (${skippedDuplicates} duplicates skipped)` : "") +
+          (skippedDuplicates > 0 ? ` (${skippedDuplicates} already-imported sets skipped)` : "") +
           `.\n\nTap OK to save them to your cloud history.`
         );
         if (!proceed) {
@@ -1287,7 +1284,6 @@
           return;
         }
 
-        // Batch write in chunks of 400 (Firestore limit is 500 per batch)
         const CHUNK_SIZE = 400;
         let importedCount = 0;
 
@@ -1304,7 +1300,7 @@
         }
 
         importStatus.style.color = "#34d399";
-        importStatus.textContent = `Imported ${importedCount} sets from Strong! Your Progress charts and inline history are updated.`;
+        importStatus.textContent = `Imported ${importedCount} sets! Your total history and volume charts are now complete.`;
       } catch (err) {
         importStatus.style.color = "#f87171";
         importStatus.textContent = "Import error: " + err.message;
@@ -1345,9 +1341,10 @@
         const info = document.createElement("div");
         info.style.flex = "1";
         info.style.minWidth = "0";
+        const setLabel = s.setOrder ? `Set ${s.setOrder} • ` : "";
         info.innerHTML = `
           <div style="font-weight:600;">${s.exercise}: ${s.weight} lbs × ${s.reps} reps</div>
-          <div style="font-size:12px; color:#9ca3af; margin-top:2px;">${formatSetDate(s.createdAt)} • Est. 1RM: ${s.estimated1RM} lbs</div>
+          <div style="font-size:12px; color:#9ca3af; margin-top:2px;">${setLabel}${formatSetDate(s.createdAt)} • Est. 1RM: ${s.estimated1RM} lbs</div>
         `;
 
         const actions = document.createElement("div");
@@ -1408,7 +1405,7 @@
       }
 
       const escapeCsv = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
-      const header = ["Date", "Time", "Exercise", "Weight_lbs", "Reps", "Estimated_1RM_lbs"];
+      const header = ["Date", "Time", "Exercise", "Set_Order", "Weight_lbs", "Reps", "Estimated_1RM_lbs"];
 
       const rows = allLoadedSets.map((s) => {
         let dateStr = "";
@@ -1422,6 +1419,7 @@
           escapeCsv(dateStr),
           escapeCsv(timeStr),
           escapeCsv(s.exercise),
+          escapeCsv(s.setOrder ?? ""),
           s.weight ?? 0,
           s.reps ?? 0,
           s.estimated1RM ?? 0
@@ -1498,7 +1496,6 @@
     });
 
     function loadSetsAndInlineHistory() {
-      // Raised limit to 5000 so full imported Strong histories load into charts & inline history
       const q = query(collection(db, "workout_sets"), orderBy("createdAt", "desc"), limit(5000));
       onSnapshot(q, (snapshot) => {
         const sets = [];
