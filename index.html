@@ -7,12 +7,13 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="manifest" href="./manifest.json" />
   <title>Workout Tracker</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
   <style>
     body { font-family: -apple-system, sans-serif; background: #111827; color: #f9fafb; margin: 0; padding: 16px; padding-bottom: 48px; }
     .card { background: #1f2937; padding: 16px; border-radius: 12px; margin-bottom: 16px; }
     h2, h3 { margin-top: 0; }
-    input, button { width: 100%; padding: 11px; margin-top: 8px; border-radius: 8px; border: none; font-size: 16px; box-sizing: border-box; }
-    input { background: #374151; color: #fff; }
+    input, select, button { width: 100%; padding: 11px; margin-top: 8px; border-radius: 8px; border: none; font-size: 16px; box-sizing: border-box; }
+    input, select { background: #374151; color: #fff; }
     button { background: #3b82f6; color: #fff; font-weight: 600; cursor: pointer; }
     button:disabled { opacity: 0.6; cursor: not-allowed; }
     button.secondary { background: #4b5563; }
@@ -22,8 +23,8 @@
     button.small { padding: 7px 10px; font-size: 13px; width: auto; margin-top: 0; }
     .row { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
     .row button { margin-top: 0; }
-    .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
-    .tab-btn { flex: 1; background: #1f2937; color: #9ca3af; padding: 10px; margin-top: 0; }
+    .tabs { display: flex; gap: 6px; margin-bottom: 16px; }
+    .tab-btn { flex: 1; background: #1f2937; color: #9ca3af; padding: 10px 4px; margin-top: 0; font-size: 14px; }
     .tab-btn.active { background: #3b82f6; color: #fff; }
     .timer-display { font-size: 36px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; margin: 6px 0; color: #60a5fa; }
     .timer-display.done { color: #34d399; }
@@ -42,6 +43,13 @@
     .set-row.completed .check-btn { background: #059669; }
     .log-item { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #374151; padding: 10px 0; font-size: 14px; gap: 8px; }
     .log-item:last-child { border-bottom: none; }
+    .stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
+    .stat-box { background: #111827; padding: 10px 8px; border-radius: 8px; text-align: center; }
+    .stat-label { font-size: 11px; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.4px; }
+    .stat-val { font-size: 16px; font-weight: 700; color: #60a5fa; margin-top: 4px; }
+    .metric-btn { background: #374151; color: #d1d5db; font-size: 13px; padding: 8px 6px; }
+    .metric-btn.active { background: #2563eb; color: #fff; }
+    .chart-wrap { position: relative; height: 240px; width: 100%; margin-top: 12px; }
     .error-box { background: #7f1d1d; color: #fecaca; padding: 12px; border-radius: 8px; font-size: 13px; margin-bottom: 12px; word-break: break-word; }
     .temp-tag { font-size: 11px; background: #92400e; color: #fde68a; padding: 2px 7px; border-radius: 6px; margin-left: 6px; vertical-align: middle; }
     .hidden { display: none; }
@@ -67,7 +75,7 @@
   <div id="app-section" class="hidden">
 
     <div class="status-bar">
-      <span>Workout Mode <strong style="color:#6ee7b7;">v6</strong></span>
+      <span>Workout Mode <strong style="color:#6ee7b7;">v7</strong></span>
       <button id="wakelock-btn" class="badge off">Screen Awake: OFF</button>
     </div>
 
@@ -96,6 +104,7 @@
     <div class="tabs">
       <button id="tab-routines" class="tab-btn active">Routines</button>
       <button id="tab-quick" class="tab-btn">Quick Set</button>
+      <button id="tab-progress" class="tab-btn">Progress</button>
       <button id="tab-history" class="tab-btn">History</button>
     </div>
 
@@ -107,7 +116,6 @@
           <div id="routines-list">Loading routines...</div>
         </div>
 
-        <!-- Create OR Permanently Edit Routine Card -->
         <div class="card" id="routine-editor-card">
           <div style="display:flex; justify-content:space-between; align-items:center;">
             <h3 id="editor-heading" style="margin:0;">Create New Routine</h3>
@@ -124,7 +132,7 @@
         </div>
       </div>
 
-      <!-- Active Workout Session (Supports Temporary Changes) -->
+      <!-- Active Workout Session -->
       <div id="active-workout" class="hidden">
         <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
           <div>
@@ -139,7 +147,6 @@
 
         <div id="active-exercises-container"></div>
 
-        <!-- Add Temporary Exercise During Workout -->
         <div class="card">
           <h4 style="margin:0 0 8px 0; font-size:15px;">Add Exercise (Today Only)</h4>
           <div class="row" style="margin-top:0;">
@@ -163,7 +170,47 @@
       </div>
     </div>
 
-    <!-- VIEW 3: Set Management & CSV Backup -->
+    <!-- VIEW 3: Interactive Progress Charts -->
+    <div id="view-progress" class="hidden">
+      <div class="card">
+        <h3>Progress Charts</h3>
+        <select id="chart-exercise-select">
+          <option value="">No exercises logged yet</option>
+        </select>
+
+        <!-- All-Time PR Summary -->
+        <div class="stat-grid">
+          <div class="stat-box">
+            <div class="stat-label">Best Est. 1RM</div>
+            <div id="pr-1rm" class="stat-val">—</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">Max Weight</div>
+            <div id="pr-weight" class="stat-val">—</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">Best Volume</div>
+            <div id="pr-volume" class="stat-val">—</div>
+          </div>
+        </div>
+
+        <!-- Metric Selector -->
+        <div class="row">
+          <button class="metric-btn active" data-metric="1rm">Est. 1RM</button>
+          <button class="metric-btn" data-metric="weight">Max Weight</button>
+          <button class="metric-btn" data-metric="volume">Volume</button>
+        </div>
+
+        <div class="chart-wrap">
+          <canvas id="progress-canvas"></canvas>
+        </div>
+        <p id="chart-empty-msg" style="color:#9ca3af; font-size:13px; text-align:center; margin:10px 0 0 0;" class="hidden">
+          Log at least one set for this exercise to view its progress trend.
+        </p>
+      </div>
+    </div>
+
+    <!-- VIEW 4: Set Management & CSV Backup -->
     <div id="view-history" class="hidden">
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
@@ -200,7 +247,7 @@
 
     const statusBadge = $("script-status");
     if (statusBadge) {
-      statusBadge.textContent = "v6 Ready";
+      statusBadge.textContent = "v7 Ready";
       statusBadge.style.color = "#34d399";
     }
 
@@ -359,11 +406,13 @@
     const views = {
       routines: $("view-routines"),
       quick: $("view-quick"),
+      progress: $("view-progress"),
       history: $("view-history")
     };
     const tabs = {
       routines: $("tab-routines"),
       quick: $("tab-quick"),
+      progress: $("tab-progress"),
       history: $("tab-history")
     };
 
@@ -372,6 +421,9 @@
         views[key].classList.toggle("hidden", key !== name);
         tabs[key].classList.toggle("active", key === name);
       });
+      if (name === "progress") {
+        renderProgressChart();
+      }
     }
     Object.keys(tabs).forEach((key) => tabs[key].addEventListener("click", () => switchTab(key)));
 
@@ -406,6 +458,190 @@
       }
       previousSetsByExercise = result;
     }
+
+    // --- INTERACTIVE PROGRESS CHARTS (CHART.JS) ---
+    let progressChartInstance = null;
+    let activeMetric = "1rm";
+    const chartSelect = $("chart-exercise-select");
+
+    function populateExerciseSelector() {
+      const previousChoice = chartSelect.value;
+      const displayNamesByKey = new Map();
+
+      // Newest sets come first, so first-seen preserves your latest casing
+      for (const s of allLoadedSets) {
+        const raw = (s.exercise || "").trim();
+        const key = normalizeName(raw);
+        if (key && !displayNamesByKey.has(key)) {
+          displayNamesByKey.set(key, raw);
+        }
+      }
+
+      const entries = Array.from(displayNamesByKey.entries()).sort((a, b) => a[1].localeCompare(b[1]));
+      chartSelect.innerHTML = "";
+
+      if (entries.length === 0) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "No exercises logged yet";
+        chartSelect.appendChild(opt);
+        return;
+      }
+
+      entries.forEach(([key, label]) => {
+        const opt = document.createElement("option");
+        opt.value = key;
+        opt.textContent = label;
+        chartSelect.appendChild(opt);
+      });
+
+      if (previousChoice && displayNamesByKey.has(previousChoice)) {
+        chartSelect.value = previousChoice;
+      }
+    }
+
+    function renderProgressChart() {
+      const selectedKey = chartSelect.value;
+      const emptyMsg = $("chart-empty-msg");
+      const pr1rmEl = $("pr-1rm");
+      const prWeightEl = $("pr-weight");
+      const prVolumeEl = $("pr-volume");
+
+      if (!selectedKey) {
+        pr1rmEl.textContent = "—";
+        prWeightEl.textContent = "—";
+        prVolumeEl.textContent = "—";
+        emptyMsg.classList.remove("hidden");
+        if (progressChartInstance) {
+          progressChartInstance.destroy();
+          progressChartInstance = null;
+        }
+        return;
+      }
+
+      // Filter sets for this exercise and sort oldest -> newest for the timeline
+      const matchingSets = allLoadedSets
+        .filter((s) => normalizeName(s.exercise || "") === selectedKey)
+        .slice()
+        .reverse();
+
+      if (matchingSets.length === 0) {
+        emptyMsg.classList.remove("hidden");
+        return;
+      }
+      emptyMsg.classList.add("hidden");
+
+      // Group sets by calendar day so each session gets one clean data point
+      const dailyMap = new Map();
+      let allTime1RM = 0;
+      let allTimeWeight = 0;
+
+      matchingSets.forEach((s) => {
+        const w = Number(s.weight) || 0;
+        const r = Number(s.reps) || 0;
+        const e1rm = Number(s.estimated1RM) || Math.round(w * (1 + r / 30));
+        const vol = w * r;
+
+        if (e1rm > allTime1RM) allTime1RM = e1rm;
+        if (w > allTimeWeight) allTimeWeight = w;
+
+        let dayKey = "Today";
+        let dayLabel = "Today";
+        if (s.createdAt && s.createdAt.toDate) {
+          const d = s.createdAt.toDate();
+          dayKey = d.toISOString().split("T")[0];
+          dayLabel = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+        }
+
+        if (!dailyMap.has(dayKey)) {
+          dailyMap.set(dayKey, { label: dayLabel, max1RM: 0, maxWeight: 0, totalVolume: 0 });
+        }
+        const bucket = dailyMap.get(dayKey);
+        if (e1rm > bucket.max1RM) bucket.max1RM = e1rm;
+        if (w > bucket.maxWeight) bucket.maxWeight = w;
+        bucket.totalVolume += vol;
+      });
+
+      const days = Array.from(dailyMap.values());
+      const allTimeVolume = days.reduce((max, d) => Math.max(max, d.totalVolume), 0);
+
+      pr1rmEl.textContent = `${allTime1RM} lbs`;
+      prWeightEl.textContent = `${allTimeWeight} lbs`;
+      prVolumeEl.textContent = `${allTimeVolume.toLocaleString()} lbs`;
+
+      if (typeof window.Chart === "undefined") {
+        emptyMsg.textContent = "Chart library unavailable offline — your PR stats above are up to date.";
+        emptyMsg.classList.remove("hidden");
+        return;
+      }
+
+      const labels = days.map((d) => d.label);
+      let datasetLabel = "Estimated 1RM (lbs)";
+      let dataPoints = days.map((d) => d.max1RM);
+      let lineColor = "#3b82f6";
+
+      if (activeMetric === "weight") {
+        datasetLabel = "Heaviest Weight (lbs)";
+        dataPoints = days.map((d) => d.maxWeight);
+        lineColor = "#10b981";
+      } else if (activeMetric === "volume") {
+        datasetLabel = "Session Volume (lbs)";
+        dataPoints = days.map((d) => d.totalVolume);
+        lineColor = "#f59e0b";
+      }
+
+      const ctx = $("progress-canvas").getContext("2d");
+      if (progressChartInstance) {
+        progressChartInstance.destroy();
+      }
+
+      progressChartInstance = new window.Chart(ctx, {
+        type: "line",
+        data: {
+          labels,
+          datasets: [{
+            label: datasetLabel,
+            data: dataPoints,
+            borderColor: lineColor,
+            backgroundColor: lineColor + "33",
+            borderWidth: 3,
+            pointRadius: 4,
+            pointBackgroundColor: lineColor,
+            tension: 0.25,
+            fill: true
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: {
+              labels: { color: "#e5e7eb", font: { size: 12 } }
+            }
+          },
+          scales: {
+            x: {
+              ticks: { color: "#9ca3af", font: { size: 11 } },
+              grid: { color: "#374151" }
+            },
+            y: {
+              ticks: { color: "#9ca3af", font: { size: 11 } },
+              grid: { color: "#374151" }
+            }
+          }
+        }
+      });
+    }
+
+    chartSelect.addEventListener("change", renderProgressChart);
+
+    document.querySelectorAll(".metric-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeMetric = btn.dataset.metric;
+        document.querySelectorAll(".metric-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        renderProgressChart();
+      });
+    });
 
     // --- PERMANENT ROUTINE CREATOR & EDITOR ---
     let draftExercises = [];
@@ -574,7 +810,7 @@
       });
     }
 
-    // --- ACTIVE WORKOUT SESSION (TEMPORARY ALTERATIONS + SET UNDO) ---
+    // --- ACTIVE WORKOUT SESSION ---
     const routineManager = $("routine-manager");
     const activeWorkoutDiv = $("active-workout");
     const activeContainer = $("active-exercises-container");
@@ -604,7 +840,6 @@
       let savedDocId = null;
 
       checkBtn.onclick = async () => {
-        // Allow undoing a checked-off set during the workout
         if (row.classList.contains("completed")) {
           if (!savedDocId) return;
           if (!confirm("Undo this set and remove it from your log?")) return;
@@ -904,7 +1139,7 @@
       $("quick-reps").value = "";
     });
 
-    // --- SET MANAGEMENT (EDIT / DELETE) & CSV EXPORT ---
+    // --- SET MANAGEMENT & CSV EXPORT ---
     const historyList = $("history-list");
     const historyFilter = $("history-filter");
     const historyCount = $("history-count");
@@ -1019,12 +1254,10 @@
         ].join(",");
       });
 
-      // UTF-8 BOM ensures Excel and Apple Numbers parse characters cleanly
       const csvContent = "\uFEFF" + [header.join(","), ...rows].join("\n");
       const today = new Date().toISOString().split("T")[0];
       const filename = `workout-history-${today}.csv`;
 
-      // Prefer native iOS Share Sheet ("Save to Files") when supported on iPhone PWAs
       try {
         const file = new File([csvContent], filename, { type: "text/csv;charset=utf-8;" });
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -1035,10 +1268,9 @@
           return;
         }
       } catch (err) {
-        if (err && err.name === "AbortError") return; // User closed the iOS Share Sheet
+        if (err && err.name === "AbortError") return;
       }
 
-      // Desktop & standard browser fallback
       const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -1100,7 +1332,11 @@
         });
         allLoadedSets = sets;
         buildPreviousLookup(allLoadedSets);
+        populateExerciseSelector();
         renderHistoryList();
+        if (!views.progress.classList.contains("hidden")) {
+          renderProgressChart();
+        }
       }, (err) => {
         const box = $("global-error");
         box.textContent = "History Load Error: " + err.message;
