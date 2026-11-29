@@ -17,6 +17,7 @@
     button:disabled { opacity: 0.6; cursor: not-allowed; }
     button.secondary { background: #4b5563; }
     button.success { background: #059669; }
+    button.warning { background: #d97706; }
     button.danger { background: #dc2626; }
     button.small { padding: 7px 10px; font-size: 13px; width: auto; margin-top: 0; }
     .row { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
@@ -30,9 +31,9 @@
     .badge { padding: 4px 10px; border-radius: 999px; font-weight: 600; font-size: 12px; cursor: pointer; border: none; width: auto; margin: 0; }
     .badge.on { background: #065f46; color: #6ee7b7; }
     .badge.off { background: #374151; color: #d1d5db; }
-    .routine-item { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #374151; padding: 12px 0; }
+    .routine-item { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #374151; padding: 12px 0; gap: 8px; }
     .routine-item:last-child { border-bottom: none; }
-    .prev-banner { background: #111827; padding: 8px 10px; border-radius: 8px; font-size: 13px; color: #93c5fd; display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .prev-banner { background: #111827; padding: 8px 10px; border-radius: 8px; font-size: 13px; color: #93c5fd; display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; }
     .set-row { display: grid; grid-template-columns: 36px 1fr 1fr 48px; gap: 8px; align-items: center; margin-top: 8px; padding: 4px; border-radius: 8px; transition: background 0.2s; }
     .set-row.completed { background: rgba(6, 95, 70, 0.35); }
     .set-row input { margin-top: 0; padding: 9px; text-align: center; }
@@ -42,6 +43,7 @@
     .log-item { border-bottom: 1px solid #374151; padding: 10px 0; font-size: 14px; }
     .log-item:last-child { border-bottom: none; }
     .error-box { background: #7f1d1d; color: #fecaca; padding: 12px; border-radius: 8px; font-size: 13px; margin-bottom: 12px; word-break: break-word; }
+    .temp-tag { font-size: 11px; background: #92400e; color: #fde68a; padding: 2px 7px; border-radius: 6px; margin-left: 6px; vertical-align: middle; }
     .hidden { display: none; }
   </style>
 </head>
@@ -51,7 +53,10 @@
 
   <!-- Login Screen -->
   <div id="auth-section" class="card">
-    <h2>Sign In</h2>
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <h2 style="margin:0;">Sign In</h2>
+      <span id="script-status" style="font-size:12px; color:#f87171;">Loading JS...</span>
+    </div>
     <input type="email" id="email" placeholder="Email" autocomplete="email" />
     <input type="password" id="password" placeholder="Password" autocomplete="current-password" />
     <button id="login-btn">Log In</button>
@@ -62,7 +67,7 @@
   <div id="app-section" class="hidden">
 
     <div class="status-bar">
-      <span>Workout Mode</span>
+      <span>Workout Mode <strong style="color:#6ee7b7;">v5</strong></span>
       <button id="wakelock-btn" class="badge off">Screen Awake: OFF</button>
     </div>
 
@@ -102,10 +107,14 @@
           <div id="routines-list">Loading routines...</div>
         </div>
 
-        <div class="card">
-          <h3>Create New Routine</h3>
+        <!-- Create OR Permanently Edit Routine Card -->
+        <div class="card" id="routine-editor-card">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <h3 id="editor-heading" style="margin:0;">Create New Routine</h3>
+            <button id="cancel-edit-btn" class="secondary small hidden">Cancel Edit</button>
+          </div>
           <input type="text" id="new-routine-name" placeholder="Routine Name (e.g., Push Day A)" />
-          <div id="builder-exercises"></div>
+          <div id="builder-exercises" style="margin-top:8px;"></div>
           <div class="row" style="margin-top:12px;">
             <input type="text" id="builder-ex-name" placeholder="Exercise name" style="margin-top:0; flex:2;" />
             <input type="number" id="builder-ex-sets" placeholder="Sets" value="3" inputmode="numeric" style="margin-top:0; flex:1;" />
@@ -115,15 +124,30 @@
         </div>
       </div>
 
+      <!-- Active Workout Session (Supports Temporary Changes) -->
       <div id="active-workout" class="hidden">
-        <div class="card" style="display:flex; justify-content:space-between; align-items:center;">
+        <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
           <div>
             <span style="font-size:12px; color:#34d399; font-weight:700;">ACTIVE WORKOUT</span>
             <h2 id="active-routine-title" style="margin:2px 0 0 0;">Push Day</h2>
           </div>
-          <button id="finish-workout-btn" class="success small" style="padding:10px 14px;">Finish</button>
+          <div style="display:flex; gap:6px;">
+            <button id="cancel-workout-btn" class="danger small" style="padding:10px 12px;">Cancel</button>
+            <button id="finish-workout-btn" class="success small" style="padding:10px 14px;">Finish</button>
+          </div>
         </div>
+
         <div id="active-exercises-container"></div>
+
+        <!-- Add Temporary Exercise During Workout -->
+        <div class="card">
+          <h4 style="margin:0 0 8px 0; font-size:15px;">Add Exercise (Today Only)</h4>
+          <div class="row" style="margin-top:0;">
+            <input type="text" id="temp-ex-name" placeholder="Substitute or extra exercise" style="margin-top:0; flex:2;" />
+            <input type="number" id="temp-ex-sets" placeholder="Sets" value="3" inputmode="numeric" style="margin-top:0; flex:1;" />
+            <button id="add-temp-ex-btn" class="warning small" style="padding:11px 14px;">+ Add</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -153,15 +177,25 @@
   <script>
     window.addEventListener("error", (e) => {
       const box = document.getElementById("global-error");
-      box.textContent = "App Error: " + e.message;
-      box.classList.remove("hidden");
+      if (box) {
+        box.textContent = "App Error: " + e.message;
+        box.classList.remove("hidden");
+      }
     });
   </script>
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
     import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
-    import { getFirestore, collection, addDoc, deleteDoc, doc, query, orderBy, limit, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+    import { getFirestore, collection, addDoc, updateDoc, deleteDoc, doc, query, orderBy, limit, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+
+    const $ = (id) => document.getElementById(id);
+
+    const statusBadge = $("script-status");
+    if (statusBadge) {
+      statusBadge.textContent = "v5 Ready";
+      statusBadge.style.color = "#34d399";
+    }
 
     const firebaseConfig = {
       apiKey: "AIzaSyCjZmPHuE7cUYWpjmcSjfVMVuGcYQq0ocw",
@@ -179,7 +213,7 @@
     // --- SCREEN WAKE LOCK ---
     let wakeLock = null;
     let wakeLockDesired = true;
-    const wakeLockBtn = document.getElementById("wakelock-btn");
+    const wakeLockBtn = $("wakelock-btn");
 
     async function enableWakeLock() {
       if (!("wakeLock" in navigator)) {
@@ -225,10 +259,10 @@
     let endTime = null;
     let timerInterval = null;
 
-    const timerDisplay = document.getElementById("timer-display");
-    const timerToggle = document.getElementById("timer-toggle");
-    const timerReset = document.getElementById("timer-reset");
-    const defaultRestLabel = document.getElementById("default-rest-label");
+    const timerDisplay = $("timer-display");
+    const timerToggle = $("timer-toggle");
+    const timerReset = $("timer-reset");
+    const defaultRestLabel = $("default-rest-label");
 
     function formatTime(totalSec) {
       const s = Math.max(0, Math.ceil(totalSec));
@@ -298,11 +332,11 @@
 
     timerToggle.addEventListener("click", () => endTime ? pauseTimer() : startTimer());
     timerReset.addEventListener("click", () => resetTimer(defaultRestSeconds));
-    document.getElementById("timer-plus").addEventListener("click", () => {
+    $("timer-plus").addEventListener("click", () => {
       if (endTime) endTime += 15000; else remainingSeconds += 15;
       updateTimerUI();
     });
-    document.getElementById("timer-minus").addEventListener("click", () => {
+    $("timer-minus").addEventListener("click", () => {
       if (endTime) endTime = Math.max(Date.now(), endTime - 15000); else remainingSeconds = Math.max(0, remainingSeconds - 15);
       updateTimerUI();
     });
@@ -316,14 +350,14 @@
 
     // --- TABS NAVIGATION ---
     const views = {
-      routines: document.getElementById("view-routines"),
-      quick: document.getElementById("view-quick"),
-      history: document.getElementById("view-history")
+      routines: $("view-routines"),
+      quick: $("view-quick"),
+      history: $("view-history")
     };
     const tabs = {
-      routines: document.getElementById("tab-routines"),
-      quick: document.getElementById("tab-quick"),
-      history: document.getElementById("tab-history")
+      routines: $("tab-routines"),
+      quick: $("tab-quick"),
+      history: $("tab-history")
     };
 
     function switchTab(name) {
@@ -365,31 +399,95 @@
       previousSetsByExercise = result;
     }
 
-    // --- ROUTINE BUILDER & SAVED ROUTINES ---
+    // --- PERMANENT ROUTINE CREATOR & EDITOR ---
     let draftExercises = [];
-    const builderList = document.getElementById("builder-exercises");
+    let editingRoutineId = null;
+
+    const builderList = $("builder-exercises");
+    const editorHeading = $("editor-heading");
+    const cancelEditBtn = $("cancel-edit-btn");
+    const saveRoutineBtn = $("save-routine-btn");
+    const routineNameInput = $("new-routine-name");
 
     function renderBuilderExercises() {
       builderList.innerHTML = "";
       draftExercises.forEach((ex, idx) => {
         const row = document.createElement("div");
         row.className = "routine-item";
-        row.innerHTML = `<span>${ex.name} (${ex.sets} sets)</span>`;
+
+        const info = document.createElement("div");
+        info.style.flex = "1";
+        info.innerHTML = `<strong>${ex.name}</strong>`;
+
+        const controls = document.createElement("div");
+        controls.style.display = "flex";
+        controls.style.alignItems = "center";
+        controls.style.gap = "6px";
+
+        const minusBtn = document.createElement("button");
+        minusBtn.className = "secondary small";
+        minusBtn.textContent = "-";
+        minusBtn.onclick = () => {
+          ex.sets = Math.max(1, ex.sets - 1);
+          renderBuilderExercises();
+        };
+
+        const countSpan = document.createElement("span");
+        countSpan.style.fontSize = "13px";
+        countSpan.style.minWidth = "46px";
+        countSpan.style.textAlign = "center";
+        countSpan.textContent = `${ex.sets} sets`;
+
+        const plusBtn = document.createElement("button");
+        plusBtn.className = "secondary small";
+        plusBtn.textContent = "+";
+        plusBtn.onclick = () => {
+          ex.sets += 1;
+          renderBuilderExercises();
+        };
+
         const delBtn = document.createElement("button");
         delBtn.className = "danger small";
-        delBtn.textContent = "Remove";
+        delBtn.textContent = "✕";
         delBtn.onclick = () => {
           draftExercises.splice(idx, 1);
           renderBuilderExercises();
         };
-        row.appendChild(delBtn);
+
+        controls.append(minusBtn, countSpan, plusBtn, delBtn);
+        row.append(info, controls);
         builderList.appendChild(row);
       });
     }
 
-    document.getElementById("add-builder-ex-btn").addEventListener("click", () => {
-      const nameInput = document.getElementById("builder-ex-name");
-      const setsInput = document.getElementById("builder-ex-sets");
+    function resetRoutineEditor() {
+      editingRoutineId = null;
+      routineNameInput.value = "";
+      draftExercises = [];
+      editorHeading.textContent = "Create New Routine";
+      saveRoutineBtn.textContent = "Save Routine";
+      saveRoutineBtn.className = "success";
+      cancelEditBtn.classList.add("hidden");
+      renderBuilderExercises();
+    }
+
+    function startEditingRoutine(routineId, routineData) {
+      editingRoutineId = routineId;
+      routineNameInput.value = routineData.name || "";
+      draftExercises = (routineData.exercises || []).map((e) => ({ name: e.name, sets: Number(e.sets) || 3 }));
+      editorHeading.textContent = `Editing: ${routineData.name}`;
+      saveRoutineBtn.textContent = "Update Routine";
+      saveRoutineBtn.className = "warning";
+      cancelEditBtn.classList.remove("hidden");
+      renderBuilderExercises();
+      $("routine-editor-card").scrollIntoView({ behavior: "smooth" });
+    }
+
+    cancelEditBtn.addEventListener("click", resetRoutineEditor);
+
+    $("add-builder-ex-btn").addEventListener("click", () => {
+      const nameInput = $("builder-ex-name");
+      const setsInput = $("builder-ex-sets");
       const name = nameInput.value.trim();
       const sets = Math.max(1, Number(setsInput.value) || 3);
       if (!name) return alert("Enter an exercise name first.");
@@ -399,25 +497,35 @@
       renderBuilderExercises();
     });
 
-    document.getElementById("save-routine-btn").addEventListener("click", async () => {
-      const nameInput = document.getElementById("new-routine-name");
-      const name = nameInput.value.trim();
+    saveRoutineBtn.addEventListener("click", async () => {
+      const name = routineNameInput.value.trim();
       if (!name) return alert("Enter a routine name.");
       if (draftExercises.length === 0) return alert("Add at least one exercise to the routine.");
 
-      await addDoc(collection(db, "routines"), {
-        name,
-        exercises: draftExercises,
-        createdAt: serverTimestamp()
-      });
-
-      nameInput.value = "";
-      draftExercises = [];
-      renderBuilderExercises();
+      saveRoutineBtn.disabled = true;
+      try {
+        if (editingRoutineId) {
+          await updateDoc(doc(db, "routines", editingRoutineId), {
+            name,
+            exercises: draftExercises
+          });
+        } else {
+          await addDoc(collection(db, "routines"), {
+            name,
+            exercises: draftExercises,
+            createdAt: serverTimestamp()
+          });
+        }
+        resetRoutineEditor();
+      } catch (err) {
+        alert("Error saving routine: " + err.message);
+      } finally {
+        saveRoutineBtn.disabled = false;
+      }
     });
 
     function loadRoutines() {
-      const routinesList = document.getElementById("routines-list");
+      const routinesList = $("routines-list");
       const q = query(collection(db, "routines"), orderBy("createdAt", "asc"));
       onSnapshot(q, (snapshot) => {
         routinesList.innerHTML = "";
@@ -431,34 +539,44 @@
           const item = document.createElement("div");
           item.className = "routine-item";
           item.innerHTML = `
-            <div style="padding-right:10px;">
+            <div style="flex:1; min-width:0;">
               <div style="font-weight:700;">${r.name}</div>
               <div style="font-size:12px; color:#9ca3af; margin-top:2px;">${summary}</div>
             </div>
             <div style="display:flex; gap:6px; flex-shrink:0;">
               <button class="success small start-btn">Start</button>
+              <button class="secondary small edit-btn">Edit</button>
               <button class="danger small del-btn">✕</button>
             </div>
           `;
-          item.querySelector(".start-btn").onclick = () => startWorkoutSession(r);
+          item.querySelector(".start-btn").onclick = () => startWorkoutSession(docSnap.id, r);
+          item.querySelector(".edit-btn").onclick = () => startEditingRoutine(docSnap.id, r);
           item.querySelector(".del-btn").onclick = async () => {
-            if (confirm(`Delete "${r.name}"?`)) await deleteDoc(doc(db, "routines", docSnap.id));
+            if (confirm(`Delete "${r.name}" permanently?`)) {
+              if (editingRoutineId === docSnap.id) resetRoutineEditor();
+              await deleteDoc(doc(db, "routines", docSnap.id));
+            }
           };
           routinesList.appendChild(item);
         });
       }, (err) => {
-        const box = document.getElementById("global-error");
+        const box = $("global-error");
         box.textContent = "Routines Load Error: " + err.message;
         box.classList.remove("hidden");
       });
     }
 
-    // --- ACTIVE WORKOUT SESSION ---
-    const routineManager = document.getElementById("routine-manager");
-    const activeWorkoutDiv = document.getElementById("active-workout");
-    const activeContainer = document.getElementById("active-exercises-container");
+    // --- ACTIVE WORKOUT SESSION (TEMPORARY ALTERATIONS) ---
+    const routineManager = $("routine-manager");
+    const activeWorkoutDiv = $("active-workout");
+    const activeContainer = $("active-exercises-container");
 
-    function createSetRow(exerciseName, setIndex, prevSet) {
+    let activeRoutineId = null;
+    let activeRoutineName = "";
+    let originalTemplateSnapshot = "";
+    let sessionModified = false;
+
+    function createSetRow(getExerciseName, setIndex, prevSet) {
       const row = document.createElement("div");
       row.className = "set-row";
 
@@ -478,8 +596,12 @@
 
       checkBtn.onclick = async () => {
         if (row.classList.contains("completed")) return;
-        const weight = Number(wIn.value || prevWeight);
-        const reps = Number(rIn.value || prevReps);
+        const currentExName = getExerciseName();
+        const currentPrevList = previousSetsByExercise[normalizeName(currentExName)] || [];
+        const fallbackPrev = currentPrevList[setIndex - 1];
+
+        const weight = Number(wIn.value || (fallbackPrev ? fallbackPrev.weight : 0));
+        const reps = Number(rIn.value || (fallbackPrev ? fallbackPrev.reps : 0));
         if (!reps) return alert("Enter reps (or tap Copy Last above).");
 
         wIn.value = weight;
@@ -492,7 +614,7 @@
         startTimer(defaultRestSeconds);
 
         await addDoc(collection(db, "workout_sets"), {
-          exercise: exerciseName,
+          exercise: currentExName,
           weight,
           reps,
           estimated1RM: Math.round(weight * (1 + reps / 30)),
@@ -503,30 +625,57 @@
       return row;
     }
 
-    function startWorkoutSession(routine) {
-      routineManager.classList.add("hidden");
-      activeWorkoutDiv.classList.remove("hidden");
-      document.getElementById("active-routine-title").textContent = routine.name;
-      activeContainer.innerHTML = "";
+    function renderActiveExerciseCard(initialName, initialSetCount, isTempAdded = false) {
+      let currentName = initialName;
+      let setCount = Math.max(1, Number(initialSetCount) || 3);
 
-      (routine.exercises || []).forEach((ex) => {
-        const card = document.createElement("div");
-        card.className = "card";
+      const card = document.createElement("div");
+      card.className = "card active-ex-card";
+      card.dataset.exName = currentName;
+      card.dataset.setCount = String(setCount);
 
-        const prevList = previousSetsByExercise[normalizeName(ex.name)] || [];
+      const topBar = document.createElement("div");
+      topBar.style.display = "flex";
+      topBar.style.justifyContent = "space-between";
+      topBar.style.alignItems = "center";
+      topBar.style.gap = "8px";
+      topBar.style.marginBottom = "8px";
+
+      const titleEl = document.createElement("h3");
+      titleEl.style.margin = "0";
+      titleEl.innerHTML = `${currentName}${isTempAdded ? '<span class="temp-tag">Added</span>' : ""}`;
+
+      const cardBtns = document.createElement("div");
+      cardBtns.style.display = "flex";
+      cardBtns.style.gap = "6px";
+      cardBtns.style.flexShrink = "0";
+
+      const swapBtn = document.createElement("button");
+      swapBtn.className = "warning small";
+      swapBtn.textContent = "Swap";
+
+      const removeExBtn = document.createElement("button");
+      removeExBtn.className = "danger small";
+      removeExBtn.textContent = "✕";
+
+      cardBtns.append(swapBtn, removeExBtn);
+      topBar.append(titleEl, cardBtns);
+      card.appendChild(topBar);
+
+      const banner = document.createElement("div");
+      banner.className = "prev-banner";
+      card.appendChild(banner);
+
+      const setsWrapper = document.createElement("div");
+      card.appendChild(setsWrapper);
+
+      function refreshBannerAndPlaceholders() {
+        const prevList = previousSetsByExercise[normalizeName(currentName)] || [];
         const prevText = prevList.length > 0
           ? prevList.map((s) => `${s.weight}×${s.reps}`).join(", ")
           : "No prior logs";
 
-        const header = document.createElement("div");
-        header.innerHTML = `<h3 style="margin-bottom:8px;">${ex.name}</h3>`;
-        card.appendChild(header);
-
-        const banner = document.createElement("div");
-        banner.className = "prev-banner";
         banner.innerHTML = `<span><strong>Last:</strong> ${prevText}</span>`;
-
-        const setsWrapper = document.createElement("div");
 
         if (prevList.length > 0) {
           const copyBtn = document.createElement("button");
@@ -543,40 +692,148 @@
           };
           banner.appendChild(copyBtn);
         }
-        card.appendChild(banner);
 
-        let setCount = ex.sets || 3;
-        for (let i = 1; i <= setCount; i++) {
-          setsWrapper.appendChild(createSetRow(ex.name, i, prevList[i - 1]));
+        const rows = setsWrapper.querySelectorAll(".set-row");
+        rows.forEach((r, idx) => {
+          if (!r.classList.contains("completed")) {
+            const p = prevList[idx];
+            r.querySelector(".w-in").placeholder = p ? `${p.weight} lbs` : "lbs";
+            r.querySelector(".r-in").placeholder = p ? `${p.reps} reps` : "reps";
+          }
+        });
+      }
+
+      const initialPrev = previousSetsByExercise[normalizeName(currentName)] || [];
+      for (let i = 1; i <= setCount; i++) {
+        setsWrapper.appendChild(createSetRow(() => currentName, i, initialPrev[i - 1]));
+      }
+      refreshBannerAndPlaceholders();
+
+      swapBtn.onclick = () => {
+        const replacement = prompt(`Swap "${currentName}" for which exercise today?`, currentName);
+        if (!replacement || !replacement.trim() || replacement.trim() === currentName) return;
+        currentName = replacement.trim();
+        card.dataset.exName = currentName;
+        sessionModified = true;
+        titleEl.innerHTML = `${currentName}<span class="temp-tag">Swapped</span>`;
+        refreshBannerAndPlaceholders();
+      };
+
+      removeExBtn.onclick = () => {
+        if (confirm(`Remove "${currentName}" from today's workout? (Your saved template won't change.)`)) {
+          sessionModified = true;
+          card.remove();
         }
-        card.appendChild(setsWrapper);
+      };
 
-        const addSetBtn = document.createElement("button");
-        addSetBtn.className = "secondary";
-        addSetBtn.style.marginTop = "10px";
-        addSetBtn.style.padding = "8px";
-        addSetBtn.style.fontSize = "14px";
-        addSetBtn.textContent = "+ Add Set";
-        addSetBtn.onclick = () => {
-          setCount += 1;
-          setsWrapper.appendChild(createSetRow(ex.name, setCount, prevList[setCount - 1]));
-        };
-        card.appendChild(addSetBtn);
+      const setControls = document.createElement("div");
+      setControls.className = "row";
+      setControls.style.marginTop = "10px";
 
-        activeContainer.appendChild(card);
+      const addSetBtn = document.createElement("button");
+      addSetBtn.className = "secondary";
+      addSetBtn.style.padding = "8px";
+      addSetBtn.style.fontSize = "14px";
+      addSetBtn.textContent = "+ Add Set";
+      addSetBtn.onclick = () => {
+        setCount += 1;
+        card.dataset.setCount = String(setCount);
+        sessionModified = true;
+        const prevList = previousSetsByExercise[normalizeName(currentName)] || [];
+        setsWrapper.appendChild(createSetRow(() => currentName, setCount, prevList[setCount - 1]));
+      };
+
+      const removeSetBtn = document.createElement("button");
+      removeSetBtn.className = "secondary";
+      removeSetBtn.style.padding = "8px";
+      removeSetBtn.style.fontSize = "14px";
+      removeSetBtn.textContent = "- Remove Set";
+      removeSetBtn.onclick = () => {
+        const rows = setsWrapper.querySelectorAll(".set-row");
+        if (rows.length <= 1) return;
+        const lastRow = rows[rows.length - 1];
+        if (lastRow.classList.contains("completed")) {
+          return alert("Cannot remove a set that has already been logged.");
+        }
+        lastRow.remove();
+        setCount -= 1;
+        card.dataset.setCount = String(setCount);
+        sessionModified = true;
+      };
+
+      setControls.append(addSetBtn, removeSetBtn);
+      card.appendChild(setControls);
+      activeContainer.appendChild(card);
+    }
+
+    function startWorkoutSession(routineId, routine) {
+      activeRoutineId = routineId;
+      activeRoutineName = routine.name;
+      sessionModified = false;
+      originalTemplateSnapshot = JSON.stringify(
+        (routine.exercises || []).map((e) => ({ name: e.name, sets: Number(e.sets) || 3 }))
+      );
+
+      routineManager.classList.add("hidden");
+      activeWorkoutDiv.classList.remove("hidden");
+      $("active-routine-title").textContent = routine.name;
+      activeContainer.innerHTML = "";
+
+      (routine.exercises || []).forEach((ex) => {
+        renderActiveExerciseCard(ex.name, ex.sets || 3, false);
       });
     }
 
-    document.getElementById("finish-workout-btn").addEventListener("click", () => {
-      if (confirm("Finish this workout session?")) {
+    $("add-temp-ex-btn").addEventListener("click", () => {
+      const nameInput = $("temp-ex-name");
+      const setsInput = $("temp-ex-sets");
+      const name = nameInput.value.trim();
+      const sets = Math.max(1, Number(setsInput.value) || 3);
+      if (!name) return alert("Enter an exercise name to add.");
+      sessionModified = true;
+      renderActiveExerciseCard(name, sets, true);
+      nameInput.value = "";
+      setsInput.value = "3";
+    });
+
+    $("cancel-workout-btn").addEventListener("click", () => {
+      if (confirm("Exit this workout? Any sets you already checked off remain saved in History.")) {
         activeWorkoutDiv.classList.add("hidden");
         routineManager.classList.remove("hidden");
       }
     });
 
+    $("finish-workout-btn").addEventListener("click", async () => {
+      const currentExercises = Array.from(activeContainer.querySelectorAll(".active-ex-card")).map((card) => ({
+        name: card.dataset.exName,
+        sets: Number(card.dataset.setCount) || 3
+      }));
+
+      const currentSnapshot = JSON.stringify(currentExercises);
+      const changedFromTemplate = sessionModified || currentSnapshot !== originalTemplateSnapshot;
+
+      if (changedFromTemplate && activeRoutineId && currentExercises.length > 0) {
+        const makePermanent = confirm(
+          `You modified exercises or set counts during "${activeRoutineName}".\n\nTap OK to permanently update your saved template.\nTap Cancel to keep your original template unchanged.`
+        );
+        if (makePermanent) {
+          try {
+            await updateDoc(doc(db, "routines", activeRoutineId), {
+              exercises: currentExercises
+            });
+          } catch (err) {
+            alert("Could not update template: " + err.message);
+          }
+        }
+      }
+
+      activeWorkoutDiv.classList.add("hidden");
+      routineManager.classList.remove("hidden");
+    });
+
     // --- QUICK SINGLE SET ---
-    const quickExInput = document.getElementById("quick-exercise");
-    const quickPrevBanner = document.getElementById("quick-prev-banner");
+    const quickExInput = $("quick-exercise");
+    const quickPrevBanner = $("quick-prev-banner");
 
     quickExInput.addEventListener("input", () => {
       const prevList = previousSetsByExercise[normalizeName(quickExInput.value)] || [];
@@ -589,10 +846,10 @@
       }
     });
 
-    document.getElementById("quick-save-btn").addEventListener("click", async () => {
+    $("quick-save-btn").addEventListener("click", async () => {
       const exercise = quickExInput.value.trim();
-      const weight = Number(document.getElementById("quick-weight").value);
-      const reps = Number(document.getElementById("quick-reps").value);
+      const weight = Number($("quick-weight").value);
+      const reps = Number($("quick-reps").value);
       if (!exercise || !reps) return alert("Enter an exercise and reps.");
 
       startTimer(defaultRestSeconds);
@@ -605,14 +862,14 @@
         createdAt: serverTimestamp()
       });
 
-      document.getElementById("quick-weight").value = "";
-      document.getElementById("quick-reps").value = "";
+      $("quick-weight").value = "";
+      $("quick-reps").value = "";
     });
 
     // --- AUTH & HISTORY ---
-    const authSection = document.getElementById("auth-section");
-    const appSection = document.getElementById("app-section");
-    const historyList = document.getElementById("history-list");
+    const authSection = $("auth-section");
+    const appSection = $("app-section");
+    const historyList = $("history-list");
 
     onAuthStateChanged(auth, (user) => {
       if (user) {
@@ -628,12 +885,12 @@
       }
     });
 
-    const loginBtn = document.getElementById("login-btn");
-    const authError = document.getElementById("auth-error");
+    const loginBtn = $("login-btn");
+    const authError = $("auth-error");
 
     loginBtn.addEventListener("click", async () => {
-      const email = document.getElementById("email").value.trim();
-      const password = document.getElementById("password").value;
+      const email = $("email").value.trim();
+      const password = $("password").value;
       authError.textContent = "";
       if (!email || !password) {
         authError.textContent = "Please enter both your email and password.";
@@ -670,13 +927,13 @@
         });
         buildPreviousLookup(allSets);
       }, (err) => {
-        const box = document.getElementById("global-error");
+        const box = $("global-error");
         box.textContent = "History Load Error: " + err.message;
         box.classList.remove("hidden");
       });
     }
 
-    document.getElementById("logout-btn").addEventListener("click", () => signOut(auth));
+    $("logout-btn").addEventListener("click", () => signOut(auth));
   </script>
 </body>
 </html>
