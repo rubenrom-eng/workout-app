@@ -49,6 +49,7 @@
     .session-summary { font-size: 12px; color: #93c5fd; margin-top: 6px; line-height: 1.4; }
     .session-chevron { font-size: 13px; color: #9ca3af; font-weight: 700; flex-shrink: 0; padding-top: 2px; }
     .session-body { border-top: 1px solid #374151; padding: 10px 14px; background: #161e2e; }
+    .session-actions-bar { display: flex; justify-content: flex-end; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid #263147; }
     .session-ex-group { margin-bottom: 12px; }
     .session-ex-group:last-child { margin-bottom: 0; }
     .session-ex-title { font-weight: 700; font-size: 13px; color: #6ee7b7; margin-bottom: 4px; }
@@ -94,7 +95,7 @@
   <div id="app-section" class="hidden">
 
     <div class="status-bar">
-      <span>Workout Mode <strong style="color:#6ee7b7;">v11</strong></span>
+      <span>Workout Mode <strong style="color:#6ee7b7;">v12</strong></span>
       <button id="wakelock-btn" class="badge off">Screen Awake: OFF</button>
     </div>
 
@@ -158,11 +159,12 @@
       <!-- Active Workout Session -->
       <div id="active-workout" class="hidden">
         <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <div>
-            <span style="font-size:12px; color:#34d399; font-weight:700;">ACTIVE WORKOUT</span>
+          <div style="min-width:0;">
+            <span id="active-session-badge" style="font-size:12px; color:#34d399; font-weight:700;">ACTIVE WORKOUT</span>
             <h2 id="active-routine-title" style="margin:2px 0 0 0;">Push Day</h2>
+            <div id="active-session-sub" style="font-size:12px; color:#9ca3af; margin-top:2px;" class="hidden"></div>
           </div>
-          <div style="display:flex; gap:6px;">
+          <div style="display:flex; gap:6px; flex-shrink:0;">
             <button id="cancel-workout-btn" class="danger small" style="padding:10px 12px;">Cancel</button>
             <button id="finish-workout-btn" class="success small" style="padding:10px 14px;">Finish</button>
           </div>
@@ -171,7 +173,7 @@
         <div id="active-exercises-container"></div>
 
         <div class="card">
-          <h4 style="margin:0 0 8px 0; font-size:15px;">Add Exercise (Today Only)</h4>
+          <h4 id="add-temp-ex-heading" style="margin:0 0 8px 0; font-size:15px;">Add Exercise (Today Only)</h4>
           <div class="row" style="margin-top:0; align-items:flex-start;">
             <div class="picker-wrap">
               <input type="text" id="temp-ex-name" placeholder="Search or type exercise..." autocomplete="off" style="margin-top:0;" />
@@ -277,7 +279,7 @@
 
     const statusBadge = $("script-status");
     if (statusBadge) {
-      statusBadge.textContent = "v11 Ready";
+      statusBadge.textContent = "v12 Ready";
       statusBadge.style.color = "#34d399";
     }
 
@@ -1053,22 +1055,27 @@
       });
     }
 
-    // --- ACTIVE WORKOUT SESSION ---
+    // --- ACTIVE & RESUMED WORKOUT SESSION ---
     const routineManager = $("routine-manager");
     const activeWorkoutDiv = $("active-workout");
     const activeContainer = $("active-exercises-container");
     const tempExInput = $("temp-ex-name");
     const tempPickerList = $("temp-picker-list");
+    const activeSessionBadge = $("active-session-badge");
+    const activeSessionSub = $("active-session-sub");
+    const addTempExHeading = $("add-temp-ex-heading");
 
     attachExerciseAutocomplete(tempExInput, tempPickerList);
 
     let activeRoutineId = null;
     let activeRoutineName = "";
     let activeSessionId = null;
+    let isResumingPastSession = false;
+    let resumedSessionTimestampMs = null;
     let originalTemplateSnapshot = "";
     let sessionModified = false;
 
-    function createSetRow(getExerciseName, setIndex, prevSet) {
+    function createSetRow(getExerciseName, setIndex, prevSet, existingSet = null) {
       const row = document.createElement("div");
       row.className = "set-row";
 
@@ -1085,12 +1092,23 @@
       const wIn = row.querySelector(".w-in");
       const rIn = row.querySelector(".r-in");
       const checkBtn = row.querySelector(".check-btn");
-      let savedDocId = null;
+      let savedDocId = existingSet ? existingSet.id : null;
+      let preservedTimestamp = existingSet && existingSet.createdAt ? existingSet.createdAt : null;
+
+      if (existingSet) {
+        wIn.value = existingSet.weight ?? 0;
+        rIn.value = existingSet.reps ?? 0;
+        row.classList.add("completed");
+        wIn.disabled = true;
+        rIn.disabled = true;
+        checkBtn.textContent = "↺";
+        checkBtn.title = "Undo / edit set";
+      }
 
       checkBtn.onclick = async () => {
         if (row.classList.contains("completed")) {
           if (!savedDocId) return;
-          if (!confirm("Undo this set and remove it from your log?")) return;
+          if (!confirm("Undo this set so you can edit or remove it?")) return;
           checkBtn.disabled = true;
           try {
             await deleteDoc(doc(db, "workout_sets", savedDocId));
@@ -1123,9 +1141,16 @@
         checkBtn.textContent = "↺";
         checkBtn.title = "Undo set";
 
-        startTimer(defaultRestSeconds);
+        if (!isResumingPastSession) {
+          startTimer(defaultRestSeconds);
+        }
 
         try {
+          const timestampToUse = preservedTimestamp
+            || (isResumingPastSession && resumedSessionTimestampMs
+              ? Timestamp.fromMillis(resumedSessionTimestampMs + setIndex * 1000)
+              : serverTimestamp());
+
           const docRef = await addDoc(collection(db, "workout_sets"), {
             exercise: currentExName,
             setOrder: setIndex,
@@ -1134,7 +1159,7 @@
             estimated1RM: Math.round(weight * (1 + reps / 30)),
             sessionId: activeSessionId,
             routineName: activeRoutineName,
-            createdAt: serverTimestamp()
+            createdAt: timestampToUse
           });
           savedDocId = docRef.id;
         } catch (err) {
@@ -1149,9 +1174,9 @@
       return row;
     }
 
-    function renderActiveExerciseCard(initialName, initialSetCount, isTempAdded = false) {
+    function renderActiveExerciseCard(initialName, initialSetCount, isTempAdded = false, existingSets = []) {
       let currentName = initialName;
-      let setCount = Math.max(1, Number(initialSetCount) || 3);
+      let setCount = Math.max(1, Number(initialSetCount) || 3, existingSets.length);
 
       const card = document.createElement("div");
       card.className = "card active-ex-card";
@@ -1265,7 +1290,7 @@
 
       const initialPrev = previousSetsByExercise[normalizeName(currentName)] || [];
       for (let i = 1; i <= setCount; i++) {
-        setsWrapper.appendChild(createSetRow(() => currentName, i, initialPrev[i - 1]));
+        setsWrapper.appendChild(createSetRow(() => currentName, i, initialPrev[i - 1], existingSets[i - 1] || null));
       }
       refreshBannerAndPlaceholders();
 
@@ -1278,7 +1303,11 @@
       };
 
       removeExBtn.onclick = () => {
-        if (confirm(`Remove "${currentName}" from today's workout? (Your saved template won't change.)`)) {
+        const completedCount = setsWrapper.querySelectorAll(".set-row.completed").length;
+        if (completedCount > 0) {
+          return alert("Undo the checked-off sets on this exercise first before removing it.");
+        }
+        if (confirm(`Remove "${currentName}" from this workout?`)) {
           sessionModified = true;
           card.remove();
         }
@@ -1298,7 +1327,7 @@
         card.dataset.setCount = String(setCount);
         sessionModified = true;
         const prevList = previousSetsByExercise[normalizeName(currentName)] || [];
-        setsWrapper.appendChild(createSetRow(() => currentName, setCount, prevList[setCount - 1]));
+        setsWrapper.appendChild(createSetRow(() => currentName, setCount, prevList[setCount - 1], null));
       };
 
       const removeSetBtn = document.createElement("button");
@@ -1328,10 +1357,17 @@
       activeRoutineId = routineId;
       activeRoutineName = routine.name;
       activeSessionId = `session_${Date.now()}`;
+      isResumingPastSession = false;
+      resumedSessionTimestampMs = null;
       sessionModified = false;
       originalTemplateSnapshot = JSON.stringify(
         (routine.exercises || []).map((e) => ({ name: e.name, sets: Number(e.sets) || 3 }))
       );
+
+      activeSessionBadge.textContent = "ACTIVE WORKOUT";
+      activeSessionBadge.style.color = "#34d399";
+      activeSessionSub.classList.add("hidden");
+      addTempExHeading.textContent = "Add Exercise (Today Only)";
 
       routineManager.classList.add("hidden");
       activeWorkoutDiv.classList.remove("hidden");
@@ -1339,8 +1375,72 @@
       activeContainer.innerHTML = "";
 
       (routine.exercises || []).forEach((ex) => {
-        renderActiveExerciseCard(ex.name, ex.sets || 3, false);
+        renderActiveExerciseCard(ex.name, ex.sets || 3, false, []);
       });
+    }
+
+    function resumePastSession(sess) {
+      activeRoutineId = null;
+      activeRoutineName = sess.routineName || "Workout Session";
+      activeSessionId = sess.explicitSessionId || sess.id;
+      isResumingPastSession = true;
+      resumedSessionTimestampMs = sess.lastSetMs || sess.startMs || Date.now();
+      sessionModified = false;
+      originalTemplateSnapshot = "";
+
+      // Group existing session sets by exercise preserving order
+      const exerciseGroups = [];
+      const groupMap = new Map();
+      sess.sets.forEach((s) => {
+        const exKey = normalizeName(s.exercise || "Exercise");
+        if (!groupMap.has(exKey)) {
+          const g = { name: s.exercise || "Exercise", sets: [] };
+          groupMap.set(exKey, g);
+          exerciseGroups.push(g);
+        }
+        groupMap.get(exKey).sets.push(s);
+      });
+
+      // Check if a matching routine template has additional unfinished exercises/sets
+      const matchingRoutine = savedRoutinesCache.find(
+        (r) => normalizeName(r.name || "") === normalizeName(activeRoutineName)
+      );
+
+      activeSessionBadge.textContent = "RESUMING / EDITING SESSION";
+      activeSessionBadge.style.color = "#fbbf24";
+      activeSessionSub.textContent = formatSessionDateHeader(sess.startMs);
+      activeSessionSub.classList.remove("hidden");
+      addTempExHeading.textContent = "Add Exercise to This Session";
+
+      switchTab("routines");
+      routineManager.classList.add("hidden");
+      activeWorkoutDiv.classList.remove("hidden");
+      $("active-routine-title").textContent = activeRoutineName;
+      activeContainer.innerHTML = "";
+
+      const renderedKeys = new Set();
+
+      exerciseGroups.forEach((g) => {
+        const key = normalizeName(g.name);
+        renderedKeys.add(key);
+        const templateMatch = matchingRoutine
+          ? (matchingRoutine.exercises || []).find((e) => normalizeName(e.name || "") === key)
+          : null;
+        const targetSets = Math.max(g.sets.length, templateMatch ? (Number(templateMatch.sets) || 3) : g.sets.length);
+        renderActiveExerciseCard(g.name, targetSets, false, g.sets);
+      });
+
+      // Append any remaining exercises from the matched template that hadn't been started yet
+      if (matchingRoutine && Array.isArray(matchingRoutine.exercises)) {
+        matchingRoutine.exercises.forEach((ex) => {
+          const key = normalizeName(ex.name || "");
+          if (key && !renderedKeys.has(key)) {
+            renderActiveExerciseCard(ex.name, Number(ex.sets) || 3, false, []);
+          }
+        });
+      }
+
+      window.scrollTo({ top: 0, behavior: "smooth" });
     }
 
     $("add-temp-ex-btn").addEventListener("click", async () => {
@@ -1350,21 +1450,26 @@
       if (!rawName) return alert("Enter or select an exercise name to add.");
       const canonicalName = await ensureExerciseSavedToLibrary(rawName);
       sessionModified = true;
-      renderActiveExerciseCard(canonicalName, sets, true);
+      renderActiveExerciseCard(canonicalName, sets, true, []);
       tempExInput.value = "";
       setsInput.value = "3";
       tempPickerList.classList.add("hidden");
     });
 
     $("cancel-workout-btn").addEventListener("click", () => {
-      if (confirm("Exit this workout? Any sets you already checked off remain saved in History.")) {
+      const wasResuming = isResumingPastSession;
+      if (confirm("Close this workout view? Any checked sets are already saved in History.")) {
         activeWorkoutDiv.classList.add("hidden");
         routineManager.classList.remove("hidden");
         activeSessionId = null;
+        isResumingPastSession = false;
+        resumedSessionTimestampMs = null;
+        if (wasResuming) switchTab("history");
       }
     });
 
     $("finish-workout-btn").addEventListener("click", async () => {
+      const wasResuming = isResumingPastSession;
       const currentExercises = Array.from(activeContainer.querySelectorAll(".active-ex-card")).map((card) => ({
         name: card.dataset.exName,
         sets: Number(card.dataset.setCount) || 3
@@ -1373,7 +1478,7 @@
       const currentSnapshot = JSON.stringify(currentExercises);
       const changedFromTemplate = sessionModified || currentSnapshot !== originalTemplateSnapshot;
 
-      if (changedFromTemplate && activeRoutineId && currentExercises.length > 0) {
+      if (!wasResuming && changedFromTemplate && activeRoutineId && currentExercises.length > 0) {
         const makePermanent = confirm(
           `You modified exercises or set counts during "${activeRoutineName}".\n\nTap OK to permanently update your saved template.\nTap Cancel to keep your original template unchanged.`
         );
@@ -1391,6 +1496,11 @@
       activeWorkoutDiv.classList.add("hidden");
       routineManager.classList.remove("hidden");
       activeSessionId = null;
+      isResumingPastSession = false;
+      resumedSessionTimestampMs = null;
+      if (wasResuming) {
+        switchTab("history");
+      }
     });
 
     // --- STRONG APP CSV IMPORTER ---
@@ -1614,7 +1724,7 @@
 
     function groupSetsIntoSessions(sets) {
       if (!sets || sets.length === 0) return [];
-      const SESSION_GAP_MS = 2.5 * 60 * 60 * 1000; // 2.5 hours separates distinct sessions
+      const SESSION_GAP_MS = 2.5 * 60 * 60 * 1000;
       const sessions = [];
       let currentSession = null;
 
@@ -1652,7 +1762,6 @@
         if (tsMs > currentSession.lastSetMs) currentSession.lastSetMs = tsMs;
       }
 
-      // Order sets chronologically inside each session
       sessions.forEach((sess) => {
         sess.sets.sort((a, b) => {
           const diff = getSetTimestampMs(a) - getSetTimestampMs(b);
@@ -1696,7 +1805,6 @@
         const card = document.createElement("div");
         card.className = "session-card";
 
-        // Group sets inside this session by exercise in order of appearance
         const exerciseGroups = [];
         const groupMap = new Map();
         let totalVolume = 0;
@@ -1746,6 +1854,19 @@
             header.querySelector(".session-chevron").textContent = "▲";
           }
         };
+
+        // Resume / Edit Session action bar
+        const actionsBar = document.createElement("div");
+        actionsBar.className = "session-actions-bar";
+        const resumeBtn = document.createElement("button");
+        resumeBtn.className = "success small";
+        resumeBtn.textContent = "Resume / Edit Session";
+        resumeBtn.onclick = (e) => {
+          e.stopPropagation();
+          resumePastSession(sess);
+        };
+        actionsBar.appendChild(resumeBtn);
+        body.appendChild(actionsBar);
 
         exerciseGroups.forEach((group) => {
           const exGroupDiv = document.createElement("div");
