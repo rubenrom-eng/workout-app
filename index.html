@@ -41,7 +41,18 @@
     .set-num { font-weight: 700; color: #9ca3af; text-align: center; font-size: 14px; }
     .check-btn { margin-top: 0; padding: 9px 0; background: #374151; font-size: 16px; }
     .set-row.completed .check-btn { background: #059669; }
-    .log-item { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #374151; padding: 10px 0; font-size: 14px; gap: 8px; }
+    .session-card { background: #111827; border: 1px solid #374151; border-radius: 10px; margin-bottom: 12px; overflow: hidden; }
+    .session-header { padding: 12px 14px; cursor: pointer; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+    .session-header:active { background: #1f2937; }
+    .session-title { font-weight: 700; font-size: 15px; color: #f9fafb; }
+    .session-meta { font-size: 12px; color: #9ca3af; margin-top: 3px; }
+    .session-summary { font-size: 12px; color: #93c5fd; margin-top: 6px; line-height: 1.4; }
+    .session-chevron { font-size: 13px; color: #9ca3af; font-weight: 700; flex-shrink: 0; padding-top: 2px; }
+    .session-body { border-top: 1px solid #374151; padding: 10px 14px; background: #161e2e; }
+    .session-ex-group { margin-bottom: 12px; }
+    .session-ex-group:last-child { margin-bottom: 0; }
+    .session-ex-title { font-weight: 700; font-size: 13px; color: #6ee7b7; margin-bottom: 4px; }
+    .log-item { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #263147; padding: 7px 0; font-size: 13px; gap: 8px; }
     .log-item:last-child { border-bottom: none; }
     .stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
     .stat-box { background: #111827; padding: 10px 8px; border-radius: 8px; text-align: center; }
@@ -83,7 +94,7 @@
   <div id="app-section" class="hidden">
 
     <div class="status-bar">
-      <span>Workout Mode <strong style="color:#6ee7b7;">v10</strong></span>
+      <span>Workout Mode <strong style="color:#6ee7b7;">v11</strong></span>
       <button id="wakelock-btn" class="badge off">Screen Awake: OFF</button>
     </div>
 
@@ -211,13 +222,13 @@
       </div>
     </div>
 
-    <!-- VIEW 3: Set Management, Strong Import & CSV Backup -->
+    <!-- VIEW 3: Session-Grouped History, Strong Import & CSV Backup -->
     <div id="view-history" class="hidden">
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
           <div>
             <h3 style="margin:0;">Workout History</h3>
-            <span id="history-count" style="font-size:12px; color:#9ca3af;">0 sets loaded</span>
+            <span id="history-count" style="font-size:12px; color:#9ca3af;">0 sessions loaded</span>
           </div>
           <div style="display:flex; gap:6px; flex-shrink:0;">
             <button id="toggle-import-btn" class="secondary small" style="padding:9px 11px;">Import Strong</button>
@@ -239,7 +250,7 @@
           <div id="import-status" style="font-size:13px; color:#93c5fd; margin-top:8px;"></div>
         </div>
 
-        <input type="text" id="history-filter" placeholder="Filter by exercise name..." style="margin-top:4px; margin-bottom:8px;" />
+        <input type="text" id="history-filter" placeholder="Filter by exercise or routine..." style="margin-top:4px; margin-bottom:10px;" />
         <div id="history-list">Loading...</div>
       </div>
     </div>
@@ -266,7 +277,7 @@
 
     const statusBadge = $("script-status");
     if (statusBadge) {
-      statusBadge.textContent = "v10 Ready";
+      statusBadge.textContent = "v11 Ready";
       statusBadge.style.color = "#34d399";
     }
 
@@ -283,7 +294,7 @@
     const auth = getAuth(app);
     const db = getFirestore(app);
 
-    // --- BUILT-IN STRONG EXERCISE LIBRARY (Includes all 25 exact names from your CSV) ---
+    // --- BUILT-IN STRONG EXERCISE LIBRARY ---
     const BUILT_IN_STRONG_EXERCISES = [
       "Arnold Press (Dumbbell)",
       "Bench Press (Barbell)",
@@ -519,7 +530,7 @@
     let savedRoutinesCache = [];
     let customExercisesCache = [];
     let previousSetsByExercise = {};
-    let exerciseCatalog = []; // Deduplicated list of { key, name, hasHistory }
+    let exerciseCatalog = [];
 
     function normalizeName(name) {
       return name.trim().replace(/\s+/g, " ").toLowerCase();
@@ -528,7 +539,6 @@
     function rebuildExerciseCatalog() {
       const map = new Map();
 
-      // 1. Add built-in Strong library first
       BUILT_IN_STRONG_EXERCISES.forEach((raw) => {
         const clean = raw.trim();
         const key = normalizeName(clean);
@@ -537,7 +547,6 @@
         }
       });
 
-      // 2. Add user's custom saved exercises
       customExercisesCache.forEach((raw) => {
         const clean = raw.trim();
         const key = normalizeName(clean);
@@ -546,7 +555,6 @@
         }
       });
 
-      // 3. Add exercises from saved routines
       savedRoutinesCache.forEach((r) => {
         (r.exercises || []).forEach((ex) => {
           const clean = (ex.name || "").trim();
@@ -557,7 +565,6 @@
         });
       });
 
-      // 4. Add exercises from workout_sets history & mark hasHistory = true (without duplicating)
       allLoadedSets.forEach((s) => {
         const clean = (s.exercise || "").trim();
         const key = normalizeName(clean);
@@ -569,7 +576,6 @@
         }
       });
 
-      // Sort: exercises you've actually logged appear at the top alphabetically, followed by the rest of the catalog
       exerciseCatalog = Array.from(map.values()).sort((a, b) => {
         if (a.hasHistory !== b.hasHistory) return a.hasHistory ? -1 : 1;
         return a.name.localeCompare(b.name);
@@ -581,19 +587,15 @@
       const key = normalizeName(clean);
       if (!key) return clean;
 
-      // Return canonical name if already in catalog (avoids duplicates)
       const existing = exerciseCatalog.find((item) => item.key === key);
       if (existing) return existing.name;
 
-      // Otherwise save new custom exercise to Firestore
       try {
         await addDoc(collection(db, "custom_exercises"), {
           name: clean,
           createdAt: serverTimestamp()
         });
-      } catch (err) {
-        // Non-blocking: still allow using the exercise even if offline
-      }
+      } catch (err) {}
       return clean;
     }
 
@@ -609,7 +611,6 @@
         dropdownEl.innerHTML = "";
         const exactExists = queryKey && exerciseCatalog.some((item) => item.key === queryKey);
 
-        // Offer "+ Save new exercise" if user typed a name not yet in the library
         if (queryRaw && !exactExists) {
           const createOpt = document.createElement("div");
           createOpt.className = "picker-option";
@@ -1063,6 +1064,7 @@
 
     let activeRoutineId = null;
     let activeRoutineName = "";
+    let activeSessionId = null;
     let originalTemplateSnapshot = "";
     let sessionModified = false;
 
@@ -1130,6 +1132,8 @@
             weight,
             reps,
             estimated1RM: Math.round(weight * (1 + reps / 30)),
+            sessionId: activeSessionId,
+            routineName: activeRoutineName,
             createdAt: serverTimestamp()
           });
           savedDocId = docRef.id;
@@ -1182,7 +1186,6 @@
       topBar.append(titleEl, cardBtns);
       card.appendChild(topBar);
 
-      // Inline Searchable Swap Panel (replaces plain browser prompt)
       const swapPanel = document.createElement("div");
       swapPanel.className = "swap-panel hidden";
       swapPanel.innerHTML = `
@@ -1324,6 +1327,7 @@
     function startWorkoutSession(routineId, routine) {
       activeRoutineId = routineId;
       activeRoutineName = routine.name;
+      activeSessionId = `session_${Date.now()}`;
       sessionModified = false;
       originalTemplateSnapshot = JSON.stringify(
         (routine.exercises || []).map((e) => ({ name: e.name, sets: Number(e.sets) || 3 }))
@@ -1356,6 +1360,7 @@
       if (confirm("Exit this workout? Any sets you already checked off remain saved in History.")) {
         activeWorkoutDiv.classList.add("hidden");
         routineManager.classList.remove("hidden");
+        activeSessionId = null;
       }
     });
 
@@ -1385,6 +1390,7 @@
 
       activeWorkoutDiv.classList.add("hidden");
       routineManager.classList.remove("hidden");
+      activeSessionId = null;
     });
 
     // --- STRONG APP CSV IMPORTER ---
@@ -1472,6 +1478,7 @@
         const findCol = (candidates) => headers.findIndex((h) => candidates.includes(h));
 
         const dateIdx = findCol(["date", "start time"]);
+        const workoutNameIdx = findCol(["workout name", "workout"]);
         const exIdx = findCol(["exercise name", "exercise"]);
         const setOrderIdx = findCol(["set order", "set"]);
         const weightIdx = findCol(["weight", "weight (lbs)", "weight (kg)", "weight_lbs"]);
@@ -1527,6 +1534,7 @@
           }
 
           const dateObj = dateIdx !== -1 ? parseStrongDate(r[dateIdx]) : new Date();
+          const workoutTitle = workoutNameIdx !== -1 ? (r[workoutNameIdx] || "").trim() : "";
           const setOrderKey = rawSetOrder.toLowerCase() || String(i);
           const sig = `${dateObj.toISOString().slice(0, 16)}|${normalizeName(exName)}|${setOrderKey}|${weight}|${reps}`;
 
@@ -1537,7 +1545,7 @@
           existingSignatures.add(sig);
 
           const numericOrder = Number(rawSetOrder);
-          toImport.push({
+          const record = {
             exercise: exName,
             setOrder: Number.isNaN(numericOrder) ? rawSetOrder : numericOrder,
             weight,
@@ -1545,7 +1553,9 @@
             estimated1RM: Math.round(weight * (1 + reps / 30)),
             createdAt: Timestamp.fromDate(dateObj),
             importedFrom: "Strong"
-          });
+          };
+          if (workoutTitle) record.routineName = workoutTitle;
+          toImport.push(record);
         }
 
         if (toImport.length === 0) {
@@ -1591,91 +1601,230 @@
       }
     });
 
-    // --- SET MANAGEMENT & CSV EXPORT ---
+    // --- SESSION-GROUPED HISTORY & CSV EXPORT ---
     const historyList = $("history-list");
     const historyFilter = $("history-filter");
     const historyCount = $("history-count");
+    const expandedSessionIds = new Set();
 
-    function formatSetDate(ts) {
-      if (!ts || !ts.toDate) return "Just now";
-      const d = ts.toDate();
-      return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+    function getSetTimestampMs(s) {
+      if (s.createdAt && s.createdAt.toMillis) return s.createdAt.toMillis();
+      return Date.now();
+    }
+
+    function groupSetsIntoSessions(sets) {
+      if (!sets || sets.length === 0) return [];
+      const SESSION_GAP_MS = 2.5 * 60 * 60 * 1000; // 2.5 hours separates distinct sessions
+      const sessions = [];
+      let currentSession = null;
+
+      for (const s of sets) {
+        const tsMs = getSetTimestampMs(s);
+        const explicitId = s.sessionId || null;
+
+        let belongsToCurrent = false;
+        if (currentSession) {
+          if (explicitId && currentSession.explicitSessionId) {
+            belongsToCurrent = explicitId === currentSession.explicitSessionId;
+          } else if (!explicitId && !currentSession.explicitSessionId) {
+            belongsToCurrent = Math.abs(currentSession.lastSetMs - tsMs) <= SESSION_GAP_MS;
+          }
+        }
+
+        if (!belongsToCurrent) {
+          const fallbackId = explicitId || `legacy_${tsMs}`;
+          currentSession = {
+            id: fallbackId,
+            explicitSessionId: explicitId,
+            routineName: s.routineName || "",
+            startMs: tsMs,
+            lastSetMs: tsMs,
+            sets: []
+          };
+          sessions.push(currentSession);
+        }
+
+        currentSession.sets.push(s);
+        if (!currentSession.routineName && s.routineName) {
+          currentSession.routineName = s.routineName;
+        }
+        if (tsMs < currentSession.startMs) currentSession.startMs = tsMs;
+        if (tsMs > currentSession.lastSetMs) currentSession.lastSetMs = tsMs;
+      }
+
+      // Order sets chronologically inside each session
+      sessions.forEach((sess) => {
+        sess.sets.sort((a, b) => {
+          const diff = getSetTimestampMs(a) - getSetTimestampMs(b);
+          if (diff !== 0) return diff;
+          return (Number(a.setOrder) || 0) - (Number(b.setOrder) || 0);
+        });
+      });
+
+      return sessions;
+    }
+
+    function formatSessionDateHeader(ms) {
+      const d = new Date(ms);
+      const datePart = d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+      const timePart = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+      return `${datePart} • ${timePart}`;
     }
 
     function renderHistoryList() {
       const term = normalizeName(historyFilter.value || "");
-      const filtered = term
-        ? allLoadedSets.filter((s) => normalizeName(s.exercise || "").includes(term))
-        : allLoadedSets;
+      const allSessions = groupSetsIntoSessions(allLoadedSets);
 
-      historyCount.textContent = `${filtered.length} set${filtered.length === 1 ? "" : "s"}${term ? " matching filter" : " total"}`;
+      const visibleSessions = term
+        ? allSessions.filter((sess) => {
+            const titleMatch = normalizeName(sess.routineName || "workout session").includes(term);
+            const dateMatch = normalizeName(formatSessionDateHeader(sess.startMs)).includes(term);
+            const exMatch = sess.sets.some((s) => normalizeName(s.exercise || "").includes(term));
+            return titleMatch || dateMatch || exMatch;
+          })
+        : allSessions;
+
+      historyCount.textContent = `${visibleSessions.length} session${visibleSessions.length === 1 ? "" : "s"} (${allLoadedSets.length} sets)`;
       historyList.innerHTML = "";
 
-      if (filtered.length === 0) {
-        historyList.innerHTML = `<p style="color:#9ca3af; font-size:14px; margin:0;">No sets found.</p>`;
+      if (visibleSessions.length === 0) {
+        historyList.innerHTML = `<p style="color:#9ca3af; font-size:14px; margin:0;">No workout sessions found.</p>`;
         return;
       }
 
-      filtered.slice(0, 75).forEach((s) => {
-        const row = document.createElement("div");
-        row.className = "log-item";
+      visibleSessions.slice(0, 50).forEach((sess) => {
+        const card = document.createElement("div");
+        card.className = "session-card";
 
-        const info = document.createElement("div");
-        info.style.flex = "1";
-        info.style.minWidth = "0";
-        const setLabel = s.setOrder ? `Set ${s.setOrder} • ` : "";
-        info.innerHTML = `
-          <div style="font-weight:600;">${s.exercise}: ${s.weight} lbs × ${s.reps} reps</div>
-          <div style="font-size:12px; color:#9ca3af; margin-top:2px;">${setLabel}${formatSetDate(s.createdAt)} • Est. 1RM: ${s.estimated1RM} lbs</div>
+        // Group sets inside this session by exercise in order of appearance
+        const exerciseGroups = [];
+        const groupMap = new Map();
+        let totalVolume = 0;
+
+        sess.sets.forEach((s) => {
+          const w = Number(s.weight) || 0;
+          const r = Number(s.reps) || 0;
+          totalVolume += w * r;
+
+          const exKey = normalizeName(s.exercise || "Exercise");
+          if (!groupMap.has(exKey)) {
+            const g = { name: s.exercise || "Exercise", sets: [] };
+            groupMap.set(exKey, g);
+            exerciseGroups.push(g);
+          }
+          groupMap.get(exKey).sets.push(s);
+        });
+
+        const isExpanded = Boolean(term) || expandedSessionIds.has(sess.id);
+        const titleText = sess.routineName || "Workout Session";
+        const exSummaryText = exerciseGroups
+          .map((g) => `${g.sets.length}× ${g.name}`)
+          .join(" • ");
+
+        const header = document.createElement("div");
+        header.className = "session-header";
+        header.innerHTML = `
+          <div style="flex:1; min-width:0;">
+            <div class="session-title">${titleText}</div>
+            <div class="session-meta">${formatSessionDateHeader(sess.startMs)} • ${sess.sets.length} sets • ${totalVolume.toLocaleString()} lbs</div>
+            <div class="session-summary">${exSummaryText}</div>
+          </div>
+          <div class="session-chevron">${isExpanded ? "▲" : "▼"}</div>
         `;
 
-        const actions = document.createElement("div");
-        actions.style.display = "flex";
-        actions.style.gap = "6px";
-        actions.style.flexShrink = "0";
+        const body = document.createElement("div");
+        body.className = isExpanded ? "session-body" : "session-body hidden";
 
-        const editBtn = document.createElement("button");
-        editBtn.className = "secondary small";
-        editBtn.textContent = "Edit";
-        editBtn.onclick = async () => {
-          const newWeightStr = prompt(`Edit weight (lbs) for ${s.exercise}:`, String(s.weight));
-          if (newWeightStr === null) return;
-          const newRepsStr = prompt(`Edit reps for ${s.exercise}:`, String(s.reps));
-          if (newRepsStr === null) return;
-
-          const newWeight = Number(newWeightStr);
-          const newReps = Number(newRepsStr);
-          if (Number.isNaN(newWeight) || !newReps || newReps < 1) {
-            return alert("Enter a valid weight and at least 1 rep.");
-          }
-
-          try {
-            await updateDoc(doc(db, "workout_sets", s.id), {
-              weight: newWeight,
-              reps: newReps,
-              estimated1RM: Math.round(newWeight * (1 + newReps / 30))
-            });
-          } catch (err) {
-            alert("Error updating set: " + err.message);
+        header.onclick = () => {
+          if (expandedSessionIds.has(sess.id)) {
+            expandedSessionIds.delete(sess.id);
+            body.classList.add("hidden");
+            header.querySelector(".session-chevron").textContent = "▼";
+          } else {
+            expandedSessionIds.add(sess.id);
+            body.classList.remove("hidden");
+            header.querySelector(".session-chevron").textContent = "▲";
           }
         };
 
-        const delBtn = document.createElement("button");
-        delBtn.className = "danger small";
-        delBtn.textContent = "✕";
-        delBtn.onclick = async () => {
-          if (confirm(`Delete ${s.exercise} (${s.weight} lbs × ${s.reps})?`)) {
-            try {
-              await deleteDoc(doc(db, "workout_sets", s.id));
-            } catch (err) {
-              alert("Error deleting set: " + err.message);
-            }
-          }
-        };
+        exerciseGroups.forEach((group) => {
+          const exGroupDiv = document.createElement("div");
+          exGroupDiv.className = "session-ex-group";
 
-        actions.append(editBtn, delBtn);
-        row.append(info, actions);
-        historyList.appendChild(row);
+          const exHeader = document.createElement("div");
+          exHeader.className = "session-ex-title";
+          exHeader.textContent = group.name;
+          exGroupDiv.appendChild(exHeader);
+
+          group.sets.forEach((s, idx) => {
+            const row = document.createElement("div");
+            row.className = "log-item";
+
+            const setNum = s.setOrder || (idx + 1);
+            const info = document.createElement("div");
+            info.style.flex = "1";
+            info.style.minWidth = "0";
+            info.innerHTML = `
+              <span><strong>Set ${setNum}:</strong> ${s.weight} lbs × ${s.reps} reps</span>
+              <span style="color:#9ca3af; font-size:12px;"> (1RM: ${s.estimated1RM} lbs)</span>
+            `;
+
+            const actions = document.createElement("div");
+            actions.style.display = "flex";
+            actions.style.gap = "6px";
+            actions.style.flexShrink = "0";
+
+            const editBtn = document.createElement("button");
+            editBtn.className = "secondary small";
+            editBtn.textContent = "Edit";
+            editBtn.onclick = async (e) => {
+              e.stopPropagation();
+              const newWeightStr = prompt(`Edit weight (lbs) for ${s.exercise}:`, String(s.weight));
+              if (newWeightStr === null) return;
+              const newRepsStr = prompt(`Edit reps for ${s.exercise}:`, String(s.reps));
+              if (newRepsStr === null) return;
+
+              const newWeight = Number(newWeightStr);
+              const newReps = Number(newRepsStr);
+              if (Number.isNaN(newWeight) || !newReps || newReps < 1) {
+                return alert("Enter a valid weight and at least 1 rep.");
+              }
+
+              try {
+                await updateDoc(doc(db, "workout_sets", s.id), {
+                  weight: newWeight,
+                  reps: newReps,
+                  estimated1RM: Math.round(newWeight * (1 + newReps / 30))
+                });
+              } catch (err) {
+                alert("Error updating set: " + err.message);
+              }
+            };
+
+            const delBtn = document.createElement("button");
+            delBtn.className = "danger small";
+            delBtn.textContent = "✕";
+            delBtn.onclick = async (e) => {
+              e.stopPropagation();
+              if (confirm(`Delete ${s.exercise} (${s.weight} lbs × ${s.reps})?`)) {
+                try {
+                  await deleteDoc(doc(db, "workout_sets", s.id));
+                } catch (err) {
+                  alert("Error deleting set: " + err.message);
+                }
+              }
+            };
+
+            actions.append(editBtn, delBtn);
+            row.append(info, actions);
+            exGroupDiv.appendChild(row);
+          });
+
+          body.appendChild(exGroupDiv);
+        });
+
+        card.append(header, body);
+        historyList.appendChild(card);
       });
     }
 
@@ -1687,7 +1836,7 @@
       }
 
       const escapeCsv = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
-      const header = ["Date", "Time", "Exercise", "Set_Order", "Weight_lbs", "Reps", "Estimated_1RM_lbs"];
+      const header = ["Date", "Time", "Routine", "Exercise", "Set_Order", "Weight_lbs", "Reps", "Estimated_1RM_lbs"];
 
       const rows = allLoadedSets.map((s) => {
         let dateStr = "";
@@ -1700,6 +1849,7 @@
         return [
           escapeCsv(dateStr),
           escapeCsv(timeStr),
+          escapeCsv(s.routineName ?? ""),
           escapeCsv(s.exercise),
           escapeCsv(s.setOrder ?? ""),
           s.weight ?? 0,
